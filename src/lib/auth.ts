@@ -52,7 +52,7 @@ export async function signToken(payload: { userId: string; email: string }): Pro
   return new SignJWT(payload)
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
-    .setExpirationTime('1d')
+    .setExpirationTime('1h')
     .sign(JWT_SECRET);
 }
 
@@ -72,7 +72,7 @@ export async function setAuthCookie(token: string) {
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
     path: '/',
-    maxAge: 60 * 60 * 24 * 1, // 1 day
+    maxAge: 60 * 60 * 1, // 1 hour
   });
 }
 
@@ -90,6 +90,7 @@ export async function clearAuthCookie() {
 export async function getCurrentUser(): Promise<UserSession | null> {
   try {
     const cookieStore = await cookies();
+
     const token = cookieStore.get(TOKEN_COOKIE_NAME)?.value;
     if (!token) return null;
 

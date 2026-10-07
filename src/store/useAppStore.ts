@@ -4,6 +4,8 @@ import { create } from 'zustand';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
+export type NotesView = 'all' | 'archived' | 'drafts';
+
 export interface AuthUser {
   id: string;
   email: string;
@@ -16,7 +18,7 @@ type AuthModalView = 'login' | 'register' | 'changePassword';
 
 interface AppState {
   // ── Navigation ────────────────────────────────────────────────────────────
-  activeView: 'all' | 'archived';
+  activeView: NotesView;
   activeTag: string | null;
   searchQuery: string;
   selectedNoteId: string | null;
@@ -37,7 +39,7 @@ interface AppState {
   noteToDeleteId: string | null;
 
   // ── Actions ───────────────────────────────────────────────────────────────
-  setActiveView: (view: 'all' | 'archived') => void;
+  setActiveView: (view: NotesView) => void;
   setActiveTag: (tag: string | null) => void;
   setSearchQuery: (q: string) => void;
   setSelectedNoteId: (id: string | null) => void;

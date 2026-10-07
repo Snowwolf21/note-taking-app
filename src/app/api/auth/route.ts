@@ -63,7 +63,7 @@ export async function POST(req: Request) {
     const sensitiveActions = ['login', 'register', 'forgot-password', 'reset-password'];
     if (sensitiveActions.includes(action)) {
       const ip = getClientIp(req);
-      const allowed = checkRateLimit(`${ip}:${action}`, { limit: 10, windowMs: 60_000 });
+      const allowed = await checkRateLimit(`${ip}:${action}`, { limit: 10, windowMs: 60_000 });
       if (!allowed) {
         return NextResponse.json(
           { error: 'Too many requests. Please wait a moment and try again.' },

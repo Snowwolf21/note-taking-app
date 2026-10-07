@@ -2,6 +2,7 @@
 
 import React, { useRef, useEffect, useState } from 'react';
 import { Search, Plus, Tag, Calendar, Archive, ArchiveRestore, Trash2, FileText, Menu } from 'lucide-react';
+import type { NotesView } from '@/store/useAppStore';
 
 export interface NoteItem {
   id: string;
@@ -11,6 +12,7 @@ export interface NoteItem {
   isArchived: boolean;
   createdAt: string;
   updatedAt: string;
+  isDraft: boolean;
 }
 
 interface NoteListProps {
@@ -22,7 +24,7 @@ interface NoteListProps {
   activeTag: string | null;
   onSelectTag?: (tag: string | null) => void;
   onClearTag: () => void;
-  activeView: 'all' | 'archived';
+  activeView: NotesView;
   onNewNote: () => void;
   onOpenMobileSidebar: () => void;
   isNewNoteMode?: boolean;
@@ -127,7 +129,7 @@ export function NoteList({
               <Menu className="w-5 h-5 text-(--primary)" />
             </button>
             <h2 className="text-xl font-bold text-(--text-main) capitalize">
-              {activeView === 'archived' ? 'Archived Notes' : 'All Notes'}
+              {activeView === 'drafts' ? 'Drafts' : activeView === 'archived' ? 'Archived Notes' : 'All Notes'}
             </h2>
           </div>
           <button
@@ -220,6 +222,8 @@ export function NoteList({
             <p className="text-xs">
               {searchQuery || activeTag
                 ? 'Try adjusting your search terms or clearing the tag filter.'
+                : activeView === 'drafts'
+                ? 'Drafts you save will appear here.'
                 : 'Click "Create New Note" to start writing!'}
             </p>
           </div>
@@ -253,6 +257,11 @@ export function NoteList({
                         Archived
                       </span>
                     )}
+                    {note.isDraft && (
+                      <span className="px-1.5 py-0.5 text-[10px] uppercase font-bold rounded bg-sky-500/10 text-sky-500 border border-sky-500/30 shrink-0">
+                        Draft
+                      </span>
+                    )}
                   </div>
 
                   <p className="text-xs text-(--text-muted) line-clamp-2 leading-relaxed">
@@ -279,21 +288,22 @@ export function NoteList({
                 <div className={`absolute top-2.5 right-2 flex flex-col gap-1 transition-opacity ${
                   isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
                 }`}>
-                  {/* Archive / Unarchive */}
-                  <button
-                    onClick={(e) => { e.stopPropagation(); onArchiveNote(note.id, note.isArchived); }}
-                    className={`p-1.5 rounded-lg border btn-interactive focus-ring ${
-                      note.isArchived
-                        ? 'bg-amber-500/15 text-amber-500 border-amber-500/30 hover:bg-amber-500/25'
-                        : 'bg-(--bg-surface) text-(--text-muted) border-(--border-color) hover:text-amber-500 hover:border-amber-500/40'
-                    }`}
-                    title={note.isArchived ? 'Unarchive note' : 'Archive note'}
-                    aria-label={note.isArchived ? 'Unarchive note' : 'Archive note'}
-                  >
-                    {note.isArchived
-                      ? <ArchiveRestore className="w-3 h-3 md:w-4 md:h-4" />
-                      : <Archive className="w-3 h-3 md:w-4 md:h-4" />}
-                  </button>
+                  {!note.isDraft && (
+                    <button
+                      onClick={(e) => { e.stopPropagation(); onArchiveNote(note.id, note.isArchived); }}
+                      className={`p-1.5 rounded-lg border btn-interactive focus-ring ${
+                        note.isArchived
+                          ? 'bg-amber-500/15 text-amber-500 border-amber-500/30 hover:bg-amber-500/25'
+                          : 'bg-(--bg-surface) text-(--text-muted) border-(--border-color) hover:text-amber-500 hover:border-amber-500/40'
+                      }`}
+                      title={note.isArchived ? 'Unarchive note' : 'Archive note'}
+                      aria-label={note.isArchived ? 'Unarchive note' : 'Archive note'}
+                    >
+                      {note.isArchived
+                        ? <ArchiveRestore className="w-3 h-3 md:w-4 md:h-4" />
+                        : <Archive className="w-3 h-3 md:w-4 md:h-4" />}
+                    </button>
+                  )}
 
                   {/* Delete */}
                   <button

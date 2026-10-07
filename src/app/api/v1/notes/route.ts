@@ -6,10 +6,18 @@ import { getCurrentUser, getOrCreateGuestId } from '@/lib/auth';
 // ─── Zod Schemas ─────────────────────────────────────────────────────────────
 
 const CreateNoteSchema = z.object({
-  title: z.string().min(1, 'Title is required').max(200, 'Title must be 200 characters or fewer'),
-  content: z.string().min(1, 'Content is required').max(50_000, 'Content must be 50,000 characters or fewer'),
+  title: z.string().max(200, 'Title must be 200 characters or fewer').optional().default(''),
+  content: z.string().max(50_000, 'Content must be 50,000 characters or fewer').optional().default(''),
   tags: z.array(z.string().max(50)).max(20).optional().default([]),
   isArchived: z.boolean().optional().default(false),
+  isDraft: z.boolean().optional().default(false),
+}).superRefine(({ title, content, isDraft }, ctx) => {
+  if (!isDraft && !title.trim()) {
+    ctx.addIssue({ code: 'custom', path: ['title'], message: 'Title is required' });
+  }
+  if (!isDraft && !content.trim()) {
+    ctx.addIssue({ code: 'custom', path: ['content'], message: 'Content is required' });
+  }
 });
 
 
@@ -85,9 +93,12 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
     const tag = searchParams.get('tag');
     const search = searchParams.get('search');
+    const drafts = searchParams.get('view') === 'drafts';
     const archived = searchParams.get('archived') === 'true';
 
-    let whereClause: any = { userId: ownerId };
+    if (drafts && !currentUser) {
+      return NextResponse.json({ error: 'Sign in to view drafts' }, { status: 401 });
+    }
 
     // Check count for user/guest session, seed if 0 notes exist
     const count = await db.note.count({ where: { userId: ownerId } });
@@ -105,11 +116,14 @@ export async function GET(req: Request) {
       }
     }
 
-    if (archived) {
-      whereClause.isArchived = true;
-    } else {
-      whereClause.isArchived = false;
-    }
+    const whereClause = drafts
+      ? { userId: ownerId, isDraft: true }
+      : { userId: ownerId, isDraft: false, isArchived: archived };
+    const [allCount, archivedCount, draftsCount] = await Promise.all([
+      db.note.count({ where: { userId: ownerId, isDraft: false, isArchived: false } }),
+      db.note.count({ where: { userId: ownerId, isDraft: false, isArchived: true } }),
+      db.note.count({ where: { userId: ownerId, isDraft: true } }),
+    ]);
 
     let notes = await db.note.findMany({
       where: whereClause,
@@ -138,7 +152,10 @@ export async function GET(req: Request) {
       );
     }
 
-    return NextResponse.json({ notes: formattedNotes });
+    return NextResponse.json({
+      notes: formattedNotes,
+      counts: { all: allCount, archived: archivedCount, drafts: draftsCount },
+    });
   } catch (error) {
     console.error('Error fetching notes:', error);
     return NextResponse.json({ error: 'Failed to fetch notes' }, { status: 500 });
@@ -155,7 +172,10 @@ export async function POST(req: Request) {
     if (!parsed.success) {
       return NextResponse.json({ error: parsed.error.issues[0].message }, { status: 400 });
     }
-    const { title, content, tags, isArchived } = parsed.data;
+    const { title, content, tags, isArchived, isDraft } = parsed.data;
+    if (isDraft && !currentUser) {
+      return NextResponse.json({ error: 'Sign in to save drafts' }, { status: 401 });
+    }
 
     const note = await db.note.create({
       data: {
@@ -163,7 +183,8 @@ export async function POST(req: Request) {
         title: title.trim(),
         content: content.trim(),
         tags: JSON.stringify(tags),
-        isArchived,
+        isArchived: isDraft ? false : isArchived,
+        isDraft,
       },
     });
 

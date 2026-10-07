@@ -1,24 +1,33 @@
-import { useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useAppStore } from '@/store/useAppStore';
+import { useAppStore, type NotesView } from '@/store/useAppStore';
 import type { NoteItem } from '@/components/NoteList';
 
 // ─── API helpers ─────────────────────────────────────────────────────────────
 
+export interface NoteCounts {
+  all: number;
+  archived: number;
+  drafts: number;
+}
+
 async function fetchNotes(
-  activeView: 'all' | 'archived',
+  activeView: NotesView,
   activeTag: string | null,
   searchQuery: string,
-): Promise<NoteItem[]> {
+): Promise<{ notes: NoteItem[]; counts: NoteCounts }> {
   const params = new URLSearchParams();
   if (activeView === 'archived') params.set('archived', 'true');
+  if (activeView === 'drafts') params.set('view', 'drafts');
   if (activeTag) params.set('tag', activeTag);
   if (searchQuery) params.set('search', searchQuery);
 
   const res = await fetch(`/api/notes?${params.toString()}`);
   if (!res.ok) throw new Error('Failed to fetch notes');
   const data = await res.json();
-  return data.notes as NoteItem[];
+  return {
+    notes: data.notes as NoteItem[],
+    counts: data.counts as NoteCounts,
+  };
 }
 
 type SaveNotePayload = {
@@ -27,9 +36,10 @@ type SaveNotePayload = {
   content: string;
   tags: string[];
   isArchived: boolean;
+  isDraft: boolean;
 };
 
-async function saveNote(payload: SaveNotePayload): Promise<NoteItem> {
+async function persistNote(payload: SaveNotePayload): Promise<NoteItem> {
   const url = payload.id ? `/api/notes/${payload.id}` : '/api/notes';
   const method = payload.id ? 'PUT' : 'POST';
 
@@ -65,35 +75,27 @@ export function useNotes() {
   const activeView = useAppStore((s) => s.activeView);
   const activeTag = useAppStore((s) => s.activeTag);
   const searchQuery = useAppStore((s) => s.searchQuery);
-  const selectedNoteId = useAppStore((s) => s.selectedNoteId);
+  const noteOwnerKey = useAppStore((s) => s.user?.id ?? 'guest');
   const setSelectedNoteId = useAppStore((s) => s.setSelectedNoteId);
 
-  const queryKey = ['notes', activeView, activeTag, searchQuery] as const;
+  const queryKey = ['notes', noteOwnerKey, activeView, activeTag, searchQuery] as const;
 
   // ── Fetch ─────────────────────────────────────────────────────────────────
-  const { data: notes = [], isLoading } = useQuery({
+  const { data, isLoading } = useQuery({
     queryKey,
     queryFn: () => fetchNotes(activeView, activeTag, searchQuery),
   });
-
-  // Clear selectedNoteId only if the selected note was deleted (no longer in the list).
-  // Never auto-select a note — the user must click to open one.
-  useEffect(() => {
-    if (selectedNoteId !== null) {
-      const exists = notes.some((n) => n.id === selectedNoteId);
-      if (!exists) {
-        setSelectedNoteId(null);
-      }
-    }
-  }, [notes, selectedNoteId, setSelectedNoteId]);
+  const notes = data?.notes ?? [];
+  const counts = data?.counts ?? { all: 0, archived: 0, drafts: 0 };
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['notes'] });
+  const clearCachedNotes = () => queryClient.removeQueries({ queryKey: ['notes'] });
 
   // ── Mutations ─────────────────────────────────────────────────────────────
   const { mutateAsync: saveNoteMutation } = useMutation({
-    mutationFn: saveNote,
+    mutationFn: persistNote,
     onSuccess: (savedNote) => {
-      setSelectedNoteId(savedNote.id);
+      if (!savedNote.isDraft) setSelectedNoteId(savedNote.id);
       invalidate();
     },
   });
@@ -111,9 +113,11 @@ export function useNotes() {
 
   return {
     notes,
+    counts,
     isLoading,
     saveNote: saveNoteMutation,
     archiveToggle,
     deleteNote: removeNote,
+    clearCachedNotes,
   };
 }

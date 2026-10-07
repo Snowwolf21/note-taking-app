@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { forwardRef, useState, useEffect, useRef, useMemo, useImperativeHandle } from 'react';
 import {
   Save,
   Tag as TagIcon,
@@ -19,7 +19,9 @@ import { NoteItem } from './NoteList';
 
 interface NoteEditorProps {
   note: NoteItem | null;
-  onSaveNote: (updated: { id?: string; title: string; content: string; tags: string[]; isArchived: boolean }) => Promise<void>;
+  onSaveNote: (updated: { id?: string; title: string; content: string; tags: string[]; isArchived: boolean; isDraft: false }) => Promise<void>;
+  onSaveDraft: (updated: { id?: string; title: string; content: string; tags: string[]; isArchived: false; isDraft: true }) => Promise<NoteItem>;
+  onDraftSaved: (note: NoteItem) => void;
   onArchiveToggle: (id: string, currentArchived: boolean) => Promise<void>;
   onDeleteNote: (id: string) => void;
   onBackMobile: () => void;
@@ -29,9 +31,15 @@ interface NoteEditorProps {
   onOpenAuth?: () => void;
 }
 
-export function NoteEditor({
+export interface NoteEditorHandle {
+  saveDraftIfDirty: () => Promise<boolean>;
+}
+
+export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function NoteEditor({
   note,
   onSaveNote,
+  onSaveDraft,
+  onDraftSaved,
   onArchiveToggle,
   onDeleteNote,
   onBackMobile,
@@ -39,7 +47,7 @@ export function NoteEditor({
   isNewNoteMode = false,
   isGuest = false,
   onOpenAuth,
-}: NoteEditorProps) {
+}: NoteEditorProps, ref) {
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [tags, setTags] = useState<string[]>([]);
@@ -51,29 +59,46 @@ export function NoteEditor({
   const [titleError, setTitleError] = useState<string | null>(null);
   const [contentError, setContentError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [draftId, setDraftId] = useState<string>();
 
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const loadedNoteIdRef = useRef<string | null>(null);
 
   // Sync state when selected note changes
   useEffect(() => {
-    if (note) {
-      setTitle(note.title || '');
-      setContent(note.content || '');
-      setTags(Array.isArray(note.tags) ? note.tags : []);
-      setIsArchived(note.isArchived || false);
-      setTitleError(null);
-      setContentError(null);
-      setSaveSuccess(null);
-    } else {
+    if (!note) {
+      loadedNoteIdRef.current = null;
+      return;
+    }
+    if (loadedNoteIdRef.current === note.id) return;
+
+    loadedNoteIdRef.current = note.id;
+    setTitle(note.title || '');
+    setContent(note.content || '');
+    setTags(Array.isArray(note.tags) ? note.tags : []);
+    setIsArchived(note.isArchived || false);
+    setDraftId(note.id);
+    setTitleError(null);
+    setContentError(null);
+    setSaveSuccess(null);
+    setSaveError(null);
+  }, [note?.id]);
+
+  useEffect(() => {
+    if (isNewNoteMode) {
       setTitle('');
       setContent('');
       setTags([]);
       setIsArchived(false);
+      setDraftId(undefined);
       setTitleError(null);
       setContentError(null);
+      setSaveSuccess(null);
+      setSaveError(null);
     }
-  }, [note]);
+  }, [isNewNoteMode]);
 
   // Focus title input on new note
   useEffect(() => {
@@ -132,27 +157,65 @@ export function NoteEditor({
     return isValid;
   };
 
+  const saveDraft = async (showSuccess: boolean, openDraft = false): Promise<boolean> => {
+    if (isGuest) {
+      onOpenAuth?.();
+      return false;
+    }
+
+    setSaving(true);
+    setSaveSuccess(null);
+    setSaveError(null);
+    try {
+      const savedDraft = await onSaveDraft({
+        id: note?.id ?? draftId,
+        title,
+        content,
+        tags,
+        isArchived: false,
+        isDraft: true,
+      });
+      setDraftId(savedDraft.id);
+      if (openDraft) onDraftSaved(savedDraft);
+      if (showSuccess) setSaveSuccess('Draft saved successfully.');
+      return true;
+    } catch {
+      setSaveError('Draft could not be saved. Your changes are still here; try again.');
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSave = async () => {
     if (isGuest) {
       onOpenAuth?.();
       return;
     }
-    if (!validateForm()) return;
+    if (!validateForm()) {
+      const saved = await saveDraft(false, true);
+      if (saved) {
+        setSaveSuccess('Saved as a draft. Complete the required fields before publishing.');
+      }
+      return;
+    }
     setSaving(true);
     setSaveSuccess(null);
+    setSaveError(null);
 
     try {
       await onSaveNote({
-        id: note?.id,
+        id: note?.id ?? draftId,
         title: title.trim(),
         content: content.trim(),
         tags,
         isArchived,
+        isDraft: false,
       });
-      setSaveSuccess('Note saved successfully!');
+      setSaveSuccess('Note published successfully.');
       setTimeout(() => setSaveSuccess(null), 3000);
     } catch {
-      // Handled in parent query error
+      setSaveError('Note could not be saved. Your changes are still here; try again.');
     } finally {
       setSaving(false);
     }
@@ -169,11 +232,18 @@ export function NoteEditor({
 
   // Dirty tracking: Save is only enabled when content differs from the saved note
   const isDirty = useMemo(() => {
-    if (isNewNoteMode) return true; // new notes are always "dirty"
+    if (isNewNoteMode) return Boolean(title || content || tags.length);
     if (!note) return false;
     const tagsChanged = JSON.stringify(tags) !== JSON.stringify(Array.isArray(note.tags) ? note.tags : []);
     return title !== (note.title || '') || content !== (note.content || '') || tagsChanged;
   }, [isNewNoteMode, note, title, content, tags]);
+
+  useImperativeHandle(ref, () => ({
+    saveDraftIfDirty: () => {
+      if (saving) return Promise.resolve(false);
+      return isDirty ? saveDraft(false) : Promise.resolve(true);
+    },
+  }));
 
   if (!note && !isNewNoteMode) {
     return (
@@ -261,21 +331,30 @@ export function NoteEditor({
         </div>
 
         {/* Right: Save Note only — Archive & Delete moved to note cards in NoteList */}
-        <div className="flex items-center">
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => void saveDraft(true, true)}
+            disabled={saving || (!isDirty && !isNewNoteMode && (!note || note.isDraft))}
+            className="flex p-1.5 sm:px-3 sm:py-1.5 text-xs font-bold rounded-xl btn-interactive focus-ring border border-(--border-color) bg-(--bg-card) text-(--text-main) hover:border-(--primary) items-center space-x-1.5 disabled:opacity-50"
+            aria-label={saving ? 'Saving draft...' : 'Save as Draft'}
+          >
+            <Save className="w-4 h-4" />
+            <span className="hidden lg:inline">{saving ? 'Saving...' : 'Save Draft'}</span>
+          </button>
           <button
             onClick={handleSave}
-            disabled={saving || !isDirty}
+            disabled={saving || (!isDirty && !isNewNoteMode && !note?.isDraft)}
             className={`flex p-1.5 sm:px-4 sm:py-1.5 text-xs font-bold rounded-xl btn-interactive focus-ring shadow-sm items-center space-x-1.5 transition-all ${
               isDirty
                 ? 'bg-(--primary) text-(--primary-contrast) hover:opacity-90'
                 : 'bg-(--bg-card) text-(--text-muted) border border-(--border-color) cursor-not-allowed'
             } disabled:opacity-50`}
-            title={isDirty ? 'Save changes (Cmd+S)' : 'No changes to save'}
-            aria-label={saving ? 'Saving note...' : isDirty ? 'Save Note' : 'No changes'}
+            title={note?.isDraft ? 'Publish this note' : isDirty ? 'Save changes (Cmd+S)' : 'No changes to save'}
+            aria-label={saving ? 'Saving note...' : note?.isDraft ? 'Publish Note' : isDirty ? 'Save Note' : 'No changes'}
           >
             <Save className="w-4 h-4" />
             <span className="hidden lg:inline">
-              {saving ? 'Saving...' : isDirty ? 'Save' : 'No changes'}
+              {saving ? 'Saving...' : note?.isDraft ? 'Publish' : isDirty ? 'Save' : 'No changes'}
             </span>
           </button>
         </div>
@@ -286,6 +365,11 @@ export function NoteEditor({
         <div className="mx-6 mt-4 p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-400 text-xs font-semibold flex items-center space-x-2 animate-in fade-in">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{saveSuccess}</span>
+        </div>
+      )}
+      {saveError && (
+        <div role="alert" className="mx-6 mt-4 p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400 text-xs font-semibold">
+          {saveError}
         </div>
       )}
 
@@ -423,4 +507,4 @@ export function NoteEditor({
       </div>
     </div>
   );
-}
+});

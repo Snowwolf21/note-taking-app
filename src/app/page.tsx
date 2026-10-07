@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { Plus } from 'lucide-react';
 import { Sidebar } from '@/components/Sidebar';
-import { NoteList } from '@/components/NoteList';
+import { NoteList, type NoteItem } from '@/components/NoteList';
 import { NoteEditor } from '@/components/NoteEditor';
+import type { NoteEditorHandle } from '@/components/NoteEditor';
 
 import { useAppStore } from '@/store/useAppStore';
 import { useNotes } from '@/hooks/useNotes';
@@ -48,9 +49,10 @@ export default function Home() {
   const closeForgotPassword = useAppStore((s) => s.closeForgotPassword);
   const noteToDeleteId = useAppStore((s) => s.noteToDeleteId);
   const setNoteToDeleteId = useAppStore((s) => s.setNoteToDeleteId);
+  const noteEditorRef = useRef<NoteEditorHandle>(null);
 
   // Server state & mutations via TanStack Query
-  const { notes, saveNote, archiveToggle, deleteNote } = useNotes();
+  const { notes, counts, saveNote, archiveToggle, deleteNote, clearCachedNotes } = useNotes();
 
   // Initial load: restore themes from localStorage & check auth status
   useEffect(() => {
@@ -77,28 +79,11 @@ export default function Home() {
     checkAuth();
   }, [setColorTheme, setFontTheme, setUser]);
 
-  // Global Keyboard Shortcuts (Cmd+N for New Note)
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') {
-        e.preventDefault();
-        handleNewNote();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
-
-  // Calculate unique tags & counts across all notes
+  // Calculate unique tags across the current note view.
   const noteCounts = useMemo(() => {
-    let allCount = 0;
-    let archivedCount = 0;
     const tagsMap: Record<string, number> = {};
 
     notes.forEach((n) => {
-      if (n.isArchived) archivedCount++;
-      else allCount++;
-
       if (Array.isArray(n.tags)) {
         n.tags.forEach((t) => {
           tagsMap[t] = (tagsMap[t] || 0) + 1;
@@ -106,21 +91,48 @@ export default function Home() {
       }
     });
 
-    return { all: allCount, archived: archivedCount, tagsMap };
-  }, [notes]);
+    return { ...counts, tagsMap };
+  }, [counts, notes]);
 
   const uniqueTags = useMemo(() => {
     return Object.keys(noteCounts.tagsMap).sort();
   }, [noteCounts]);
 
-  const handleNewNote = () => {
+  const saveDraftBeforeLeaving = useCallback(async () => {
+    return noteEditorRef.current?.saveDraftIfDirty() ?? true;
+  }, []);
+
+  const handleNewNote = useCallback(async () => {
+    if (!(await saveDraftBeforeLeaving())) return;
     if (!user) {
       openAuthModal('login');
       return;
     }
+    setActiveView('all');
+    setActiveTag(null);
     setSelectedNoteId(null);
     setIsNewNoteMode(true);
-  };
+  }, [
+    openAuthModal,
+    saveDraftBeforeLeaving,
+    setActiveView,
+    setActiveTag,
+    setSelectedNoteId,
+    setIsNewNoteMode,
+    user,
+  ]);
+
+  // Global Keyboard Shortcuts (Cmd+N for New Note)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        void handleNewNote();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [handleNewNote]);
 
   const handleSaveNote = async (noteData: {
     id?: string;
@@ -128,12 +140,71 @@ export default function Home() {
     content: string;
     tags: string[];
     isArchived: boolean;
+    isDraft: false;
   }) => {
     if (!user) {
       openAuthModal('login');
       return;
     }
     await saveNote(noteData);
+    setActiveView(noteData.isArchived ? 'archived' : 'all');
+    setActiveTag(null);
+    setSearchQuery('');
+    setIsNewNoteMode(false);
+  };
+
+  const handleSaveDraft = async (noteData: {
+    id?: string;
+    title: string;
+    content: string;
+    tags: string[];
+    isArchived: false;
+    isDraft: true;
+  }) => {
+    if (!user) {
+      openAuthModal('login');
+      throw new Error('Sign in to save drafts.');
+    }
+    return saveNote(noteData);
+  };
+
+  const handleDraftSaved = (draft: NoteItem) => {
+    setActiveView('drafts');
+    setActiveTag(null);
+    setSearchQuery('');
+    setSelectedNoteId(draft.id);
+    setIsNewNoteMode(false);
+  };
+
+  const handleSelectView = async (view: 'all' | 'archived' | 'drafts') => {
+    if (view === 'drafts' && !user) {
+      openAuthModal('login');
+      return;
+    }
+    if (!(await saveDraftBeforeLeaving())) return;
+    setSelectedNoteId(null);
+    setActiveView(view);
+    setActiveTag(null);
+    setIsNewNoteMode(false);
+  };
+
+  const handleSelectTag = async (tag: string | null) => {
+    if (!(await saveDraftBeforeLeaving())) return;
+    setSelectedNoteId(null);
+    setActiveTag(tag);
+    setIsNewNoteMode(false);
+  };
+
+  const handleSearchChange = async (query: string) => {
+    if (!(await saveDraftBeforeLeaving())) return;
+    setSelectedNoteId(null);
+    setSearchQuery(query);
+  };
+
+  const handleSelectNote = async (id: string) => {
+    if (id === selectedNoteId && !isNewNoteMode) return;
+    if (!(await saveDraftBeforeLeaving())) return;
+    setSelectedNoteId(id);
     setIsNewNoteMode(false);
   };
 
@@ -159,12 +230,19 @@ export default function Home() {
   };
 
   const handleLogout = async () => {
+    if (!(await saveDraftBeforeLeaving())) return;
     await fetch('/api/auth', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'logout' }),
     });
     setUser(null);
+    clearCachedNotes();
+    setActiveView('all');
+    setActiveTag(null);
+    setSearchQuery('');
+    setSelectedNoteId(null);
+    setIsNewNoteMode(false);
   };
 
   const selectedNote = useMemo(() => {
@@ -176,16 +254,10 @@ export default function Home() {
       {/* 1. Left Sidebar Navigation */}
       <Sidebar
         activeView={activeView}
-        onSelectView={(v) => {
-          setActiveView(v);
-          setIsNewNoteMode(false);
-        }}
+        onSelectView={handleSelectView}
         tags={uniqueTags}
         activeTag={activeTag}
-        onSelectTag={(t) => {
-          setActiveTag(t);
-          setIsNewNoteMode(false);
-        }}
+        onSelectTag={handleSelectTag}
         onNewNote={handleNewNote}
         onOpenSettings={openSettings}
         user={user}
@@ -200,15 +272,12 @@ export default function Home() {
       <NoteList
         notes={notes}
         selectedNoteId={selectedNoteId}
-        onSelectNote={(id) => {
-          setSelectedNoteId(id);
-          setIsNewNoteMode(false);
-        }}
+        onSelectNote={handleSelectNote}
         searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
+        onSearchChange={handleSearchChange}
         activeTag={activeTag}
-        onSelectTag={setActiveTag}
-        onClearTag={() => setActiveTag(null)}
+        onSelectTag={handleSelectTag}
+        onClearTag={() => void handleSelectTag(null)}
         activeView={activeView}
         onNewNote={handleNewNote}
         onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
@@ -228,8 +297,11 @@ export default function Home() {
         }`}
       >
         <NoteEditor
+          ref={noteEditorRef}
           note={selectedNote}
           onSaveNote={handleSaveNote}
+          onSaveDraft={handleSaveDraft}
+          onDraftSaved={handleDraftSaved}
           onArchiveToggle={handleArchiveToggle}
           onDeleteNote={(id) => {
             if (!user) {
@@ -239,8 +311,11 @@ export default function Home() {
             setNoteToDeleteId(id);
           }}
           onBackMobile={() => {
-            setSelectedNoteId(null);
-            setIsNewNoteMode(false);
+            void (async () => {
+              if (!(await saveDraftBeforeLeaving())) return;
+              setSelectedNoteId(null);
+              setIsNewNoteMode(false);
+            })();
           }}
           onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
           isNewNoteMode={isNewNoteMode}

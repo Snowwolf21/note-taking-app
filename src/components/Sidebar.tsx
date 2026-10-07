@@ -4,6 +4,7 @@ import React from 'react';
 import {
   FileText,
   Archive,
+  FilePlus2,
   Tag as TagIcon,
   Plus,
   User,
@@ -11,10 +12,11 @@ import {
   PenTool,
   Key,
 } from 'lucide-react';
+import type { NotesView } from '@/store/useAppStore';
 
 interface SidebarProps {
-  activeView: 'all' | 'archived';
-  onSelectView: (view: 'all' | 'archived') => void;
+  activeView: NotesView;
+  onSelectView: (view: NotesView) => void;
   tags: string[];
   activeTag: string | null;
   onSelectTag: (tag: string | null) => void;
@@ -23,7 +25,7 @@ interface SidebarProps {
   user: any;
   onOpenAuth: (view?: 'login' | 'register' | 'changePassword') => void;
   onLogout: () => void;
-  noteCounts: { all: number; archived: number; tagsMap: Record<string, number> };
+  noteCounts: { all: number; archived: number; drafts: number; tagsMap: Record<string, number> };
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -94,7 +96,6 @@ export function Sidebar({
             <button
               onClick={() => {
                 onSelectView('all');
-                onSelectTag(null);
                 onCloseMobile();
               }}
               className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-semibold btn-interactive focus-ring ${
@@ -115,7 +116,6 @@ export function Sidebar({
             <button
               onClick={() => {
                 onSelectView('archived');
-                onSelectTag(null);
                 onCloseMobile();
               }}
               className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-semibold btn-interactive focus-ring ${
@@ -130,6 +130,26 @@ export function Sidebar({
               </div>
               <span className="px-2 py-0.5 text-xs rounded-full bg-(--bg-card) border border-(--border-color)">
                 {noteCounts.archived}
+              </span>
+            </button>
+
+            <button
+              onClick={() => {
+                onSelectView('drafts');
+                onCloseMobile();
+              }}
+              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-semibold btn-interactive focus-ring ${
+                activeView === 'drafts' && activeTag === null
+                  ? 'bg-(--primary)/15 text-(--primary) border border-(--primary)/30'
+                  : 'text-(--text-muted) hover:text-(--text-main) hover:bg-(--bg-surface-hover)'
+              }`}
+            >
+              <div className="flex items-center space-x-3">
+                <FilePlus2 className="w-4 h-4" />
+                <span>Drafts</span>
+              </div>
+              <span className="px-2 py-0.5 text-xs rounded-full bg-(--bg-card) border border-(--border-color)">
+                {noteCounts.drafts}
               </span>
             </button>
           </nav>

@@ -7,6 +7,7 @@ A full-stack, production-grade note-taking web application built with **Next.js 
 ## 📸 Features
 
 - ✅ Create, read, update, and delete notes
+- ✅ Save unfinished notes as drafts and publish them later
 - ✅ Archive / restore notes
 - ✅ Filter notes by tag and view (All / Archived)
 - ✅ Real-time full-text search (title, content, tags)
@@ -43,8 +44,7 @@ A full-stack, production-grade note-taking web application built with **Next.js 
 | Technology | Why This Choice |
 |------------|----------------|
 | **Next.js API Routes** | Co-located with the frontend — no separate backend service to run, deploy, or maintain. Each route file exports HTTP method handlers (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`). |
-| **Custom File-based DB** | A zero-dependency, portable database adapter that mirrors the Prisma Client API exactly (`db.note.findMany`, `db.user.findUnique`). Swapping to real SQLite + Prisma requires changing only one file (`lib/db.ts`). |
-| **Prisma (schema only)** | `prisma/schema.prisma` defines `User`, `Note`, and `PasswordResetToken` models with full relationships — ready to activate. |
+| **Prisma + libSQL** | Prisma Client with the libSQL adapter persists notes, drafts, users, and password-reset tokens in SQLite-compatible local or hosted databases. |
 
 ---
 
@@ -59,9 +59,8 @@ src/
 │   ├── globals.css           # CSS custom properties for all themes
 │   └── api/
 │       ├── auth/route.ts     # All auth actions via POST body action field
-│       └── notes/
-│           ├── route.ts      # GET (list), POST (create)
-│           └── [id]/route.ts # GET, PUT (update), PATCH (archive), DELETE
+│       ├── v1/notes/         # Version 1 note API
+│       └── v2/notes/         # Version 2 note API
 ├── components/
 │   ├── Sidebar.tsx           # Left nav: views, tags, user profile
 │   ├── NoteList.tsx          # Middle column: note cards with actions
@@ -76,12 +75,18 @@ src/
 ├── lib/
 │   ├── auth.ts               # JWT signing, bcrypt, cookie helpers
 │   ├── db.ts                 # File-based DB adapter (Prisma-compatible API)
-│   └── rate-limit.ts         # In-memory IP-based rate limiter
+│   └── rate-limit.ts         # Shared Redis-backed IP-based rate limiter
 └── store/
     └── useAppStore.ts        # Zustand global state
 ```
 
 ---
+
+### Notes and drafts
+
+Notes are stored per owner. Drafts use the same note record with `isDraft=true`, so saving a draft and publishing it later never creates duplicate notes. The editor offers separate **Save Draft** and **Save/Publish** actions. An incomplete publish attempt is saved as a draft; leaving the editor saves changed work as a draft, while leaving an untouched editor does not create a blank draft. Drafts are listed separately from regular and archived notes and require sign-in.
+
+The schema change is in `prisma/migrations/20261007105000_add_note_drafts/migration.sql`. Apply this migration to the configured database before deploying code that uses drafts.
 
 ### State Management Design
 
@@ -271,36 +276,32 @@ cd note-taking-app
 # 2. Install dependencies
 npm install
 
-# 3. Create the .env.local file with a strong JWT secret
+# 3. Configure the database, secrets, and Redis connection in .env.local
 echo "JWT_SECRET=$(node -e "console.log(require('crypto').randomBytes(48).toString('hex'))")" > .env.local
+echo "REDIS_URL=redis://localhost:6379" >> .env.local
 
-# 4. Start the development server
+# 4. Apply the initial SQL migration to the configured database, then start Redis and the app
 npm run dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000).
 
-The app starts in guest mode and seeds demo notes automatically on first load — no database setup required.
+The app starts in guest mode and seeds demo notes automatically on first load. The database schema must be created first by applying [`prisma/migrations/20260824063844_init/migration.sql`](./prisma/migrations/20260824063844_init/migration.sql) to the configured database. Prisma Client does not create tables automatically; for a libSQL/Turso URL, apply the SQL using the database provider's SQL interface.
 
 ### Environment Variables
 
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `JWT_SECRET` | ✅ Yes | Min 32-character random string for signing JWT tokens. **Never commit this to version control.** |
+| `DATABASE_URL` | Optional locally; required for a remote database | SQLite file URL or libSQL/Turso connection URL. When omitted, the app uses `prisma/dev.db`. |
+| `DATABASE_AUTH_TOKEN` | Required for authenticated remote libSQL/Turso databases | Authentication token for the configured database. |
+| `REDIS_URL` | ✅ Yes for rate-limited auth actions | Redis connection URL for the shared, atomic rate limiter (for example, `redis://localhost:6379`). Requests fail closed if Redis is unavailable. |
 
 ---
 
 ## 📁 Data Storage
 
-Data is stored in flat JSON files in the `/data` directory (auto-created on first run):
-
-| File | Contents |
-|------|----------|
-| `data/users.json` | Registered user accounts — passwords stored as bcrypt hashes, never plain text |
-| `data/notes.json` | All notes for all users and guests |
-| `data/tokens.json` | Active (unexpired) password reset PIN tokens |
-
-> ⚠️ The `/data` directory is excluded from version control via `.gitignore`.
+Prisma persists users, notes, drafts, and password reset tokens in the SQLite/libSQL database configured by `DATABASE_URL`. When it is unset, local development uses `prisma/dev.db`. Apply the checked-in Prisma migrations before starting the application, including the note-draft migration.
 
 ---
 
@@ -310,7 +311,6 @@ Data is stored in flat JSON files in the `/data` directory (auto-created on firs
 |---------|--------|
 | Migrate to SQLite + Prisma (one-file swap in `lib/db.ts`) | Eliminates write race conditions, adds ACID transactions, enables complex queries |
 | Add Zod validation on all API routes | Type-safe input validation with descriptive per-field error responses |
-| Replace in-memory rate limiter with Redis (Upstash) | Persists across restarts, works across multiple server instances |
 
 ---
 

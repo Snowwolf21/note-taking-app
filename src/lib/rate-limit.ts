@@ -1,52 +1,86 @@
-/**
- * Lightweight in-memory rate limiter with automatic stale key pruning.
- * Tracks request timestamps per key (e.g. IP + action).
- */
+import { createHash, randomUUID } from 'node:crypto';
+import { createClient } from 'redis';
 
 interface RateLimitOptions {
   limit: number;
   windowMs: number;
 }
 
-const store = new Map<string, number[]>();
+const checkRateLimitScript = `
+  local key = KEYS[1]
+  local now = tonumber(ARGV[1])
+  local windowMs = tonumber(ARGV[2])
+  local member = ARGV[3]
+  local limit = tonumber(ARGV[4])
 
-/**
- * Periodically prunes expired entries to prevent memory leaks.
- */
-function pruneStore() {
-  const now = Date.now();
-  for (const [key, timestamps] of store.entries()) {
-    const validTimestamps = timestamps.filter((t) => t > now - 3600_000);
-    if (validTimestamps.length === 0) {
-      store.delete(key);
-    } else {
-      store.set(key, validTimestamps);
-    }
+  redis.call('ZREMRANGEBYSCORE', key, '-inf', now - windowMs)
+  local count = redis.call('ZCARD', key)
+
+  if count >= limit then
+    return 0
+  end
+
+  redis.call('ZADD', key, now, member)
+  redis.call('PEXPIRE', key, windowMs)
+  return 1
+`;
+
+const redisUrl = process.env.REDIS_URL;
+
+const redisClient = redisUrl
+  ? createClient({
+      url: redisUrl,
+      disableOfflineQueue: true,
+      socket: { connectTimeout: 5_000 },
+    })
+  : undefined;
+
+let redisConnection: Promise<void> | undefined;
+
+redisClient?.on('error', (error) => {
+  console.error('Redis rate limiter error:', error);
+});
+
+async function getRedisClient() {
+  if (!redisClient) {
+    throw new Error('REDIS_URL is required to use the Redis rate limiter.');
   }
-}
 
-// Prune stale IP entries every 10 minutes
-if (typeof setInterval !== 'undefined') {
-  setInterval(pruneStore, 10 * 60 * 1000).unref?.();
+  if (!redisClient.isOpen) {
+   redisClient.connect().catch((error: unknown) => {
+      redisConnection = undefined;
+      throw error;
+    });
+    await redisConnection;
+  }
+
+  return redisClient;
 }
 
 /**
  * Returns true if the request is allowed, false if rate limited.
  */
-export function checkRateLimit(key: string, opts: RateLimitOptions): boolean {
-  const now = Date.now();
-  const windowStart = now - opts.windowMs;
-
-  const timestamps = (store.get(key) ?? []).filter((t) => t > windowStart);
-
-  if (timestamps.length >= opts.limit) {
-    store.set(key, timestamps);
-    return false;
+export async function checkRateLimit(key: string, opts: RateLimitOptions): Promise<boolean> {
+  if (!Number.isSafeInteger(opts.limit) || opts.limit < 1) {
+    throw new RangeError('Rate limit must be a positive safe integer.');
+  }
+  if (!Number.isSafeInteger(opts.windowMs) || opts.windowMs < 1) {
+    throw new RangeError('Rate limit window must be a positive safe integer.');
   }
 
-  timestamps.push(now);
-  store.set(key, timestamps);
-  return true;
+  const client = await getRedisClient();
+  const redisKey = `rate-limit:${createHash('sha256').update(key).digest('hex')}`;
+  const allowed = await client.eval(checkRateLimitScript, {
+    keys: [redisKey],
+    arguments: [
+      String(Date.now()),
+      String(opts.windowMs),
+      randomUUID(),
+      String(opts.limit),
+    ],
+  });
+
+  return allowed === 1;
 }
 
 /**
@@ -62,4 +96,3 @@ export function getClientIp(req: Request): string {
   }
   return req.headers.get('x-real-ip') ?? '127.0.0.1';
 }
-
