@@ -59,6 +59,7 @@ export default function Home() {
   const [hasEnteredWorkspace, setHasEnteredWorkspace] = useState(false);
   const [sessionExpired, setSessionExpired] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
+  const [oauthError, setOauthError] = useState<string | null>(null);
   const sessionChannelRef = useRef<BroadcastChannel | null>(null);
 
   // Server state & mutations via TanStack Query
@@ -114,6 +115,23 @@ export default function Home() {
     openSettings();
     window.history.replaceState(null, '', `${window.location.pathname}${window.location.hash}`);
   }, [openSettings]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const result = params.get('auth_error');
+    if (!result) return;
+    const [, code] = result.split(':', 2);
+    const messages: Record<string, string> = {
+      access_denied: 'Sign-in was cancelled. You can try again whenever you’re ready.',
+      email_missing: 'Your provider did not share an email address. Check its permissions and try again.',
+      email_unverified: 'Use a provider account with a verified email address to sign in.',
+      invalid_state: 'This sign-in request expired or could not be verified. Please try again.',
+      connection_failed: 'Social sign-in could not be completed. Please try again.',
+    };
+    setOauthError(messages[code] || 'Social sign-in is currently unavailable.');
+    openAuthModal('login');
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.hash}`);
+  }, [openAuthModal]);
 
   // Calculate unique tags across the current note view.
   const noteCounts = useMemo(() => {
@@ -612,11 +630,13 @@ export default function Home() {
       <AuthModal
         isOpen={authModal.isOpen}
         initialView={authModal.view}
+        oauthError={oauthError}
         onClose={closeAuthModal}
         onAuthSuccess={(authenticatedUser) => {
           setUser(authenticatedUser);
           setHasEnteredWorkspace(true);
           setSessionExpired(false);
+          setOauthError(null);
         }}
         onOpenForgotPassword={openForgotPassword}
       />

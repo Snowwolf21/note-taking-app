@@ -136,7 +136,9 @@ export async function POST(req: Request) {
         );
       }
 
-      const isMatch = await verifyPassword(password, user.passwordHash);
+      const isMatch = user.passwordHash
+        ? await verifyPassword(password, user.passwordHash)
+        : false;
       if (!isMatch) {
         return NextResponse.json(
           { error: 'Invalid email or password.' },
@@ -189,7 +191,9 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: 'User not found' }, { status: 404 });
       }
 
-      const isMatch = await verifyPassword(currentPassword, user.passwordHash);
+      const isMatch = user.passwordHash
+        ? await verifyPassword(currentPassword, user.passwordHash)
+        : false;
       if (!isMatch) {
         return NextResponse.json(
           { error: 'Current password is incorrect.' },

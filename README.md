@@ -102,6 +102,12 @@ All provider access tokens are encrypted at rest with AES-256-GCM and never sent
 
 Apply `prisma/migrations/20261007193500_add_social_destinations/migration.sql` after the existing migrations. It preserves existing LinkedIn connections by importing them as LinkedIn member destinations.
 
+### Social sign-in
+
+Visitors can create an Inkwell account or sign in with Google or LinkedIn. Register `{APP_URL}/api/auth/oauth/google/callback` and `{APP_URL}/api/auth/oauth/linkedin/callback` with the respective provider apps, then configure `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and/or the existing `LINKEDIN_CLIENT_ID` and `LINKEDIN_CLIENT_SECRET`. LinkedIn sign-in requires the OpenID Connect `openid`, `profile`, and `email` scopes. Provider identities are stored independently from social publishing accounts. The app only accepts provider profiles with verified email addresses; a verified email matching an existing account is linked to that account. OAuth state is checked on callback, Google uses PKCE, and provider credentials remain server-side.
+
+Apply `prisma/migrations/20261008105000_add_oauth_identities/migration.sql` to add provider identity records before enabling social sign-in.
+
 ### State Management Design
 
 The app has two distinct kinds of state, each managed separately:
@@ -311,6 +317,7 @@ The app starts in guest mode and seeds demo notes automatically on first load. A
 | `DATABASE_AUTH_TOKEN` | Required for authenticated remote libSQL/Turso databases | Authentication token for the configured database. |
 | `REDIS_URL` | ✅ Yes for rate-limited auth and LinkedIn publishing | Redis connection URL for the shared, atomic rate limiter (for example, `redis://localhost:6379`). Protected requests fail closed if Redis is unavailable. |
 | `APP_URL` | Required for social publishing | Canonical app origin (for example, `https://notes.example.com`). |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Optional; required for Google sign-in | Google OAuth web application credentials; callback: `${APP_URL}/api/auth/oauth/google/callback`. |
 | `LINKEDIN_CLIENT_ID` | Required for LinkedIn | LinkedIn developer app client ID. |
 | `LINKEDIN_CLIENT_SECRET` | Required for LinkedIn | LinkedIn developer app secret; server-side only. |
 | `LINKEDIN_REDIRECT_URI` | Required for LinkedIn | Exact registered callback URL: `${APP_URL}/api/integrations/linkedin/callback`. |

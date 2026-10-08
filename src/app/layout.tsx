@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import { Inter, Lora, Fira_Code } from 'next/font/google';
 import { Providers } from './providers';
+
+// @ts-ignore -- Next.js handles global CSS imports at build time.
 import './globals.css';
 
 const inter = Inter({
