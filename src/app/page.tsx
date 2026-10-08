@@ -1,15 +1,18 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { Plus } from 'lucide-react';
 import { Sidebar } from '@/components/Sidebar';
 import { NoteList, type NoteItem } from '@/components/NoteList';
 import { NoteEditor } from '@/components/NoteEditor';
 import type { NoteEditorHandle } from '@/components/NoteEditor';
+import { LandingPage } from '@/components/LandingPage';
+import { SessionExpiredModal } from '@/components/SessionExpiredModal';
 
 import { useAppStore } from '@/store/useAppStore';
 import { useNotes } from '@/hooks/useNotes';
+import { SESSION_IDLE_TIMEOUT_MS } from '@/lib/session-constants';
 
 // Dynamic lazy-loading for modals & widgets to split bundle size
 const SettingsModal = dynamic(() => import('@/components/SettingsModal').then((m) => m.SettingsModal), { ssr: false });
@@ -17,6 +20,7 @@ const AuthModal = dynamic(() => import('@/components/AuthModal').then((m) => m.A
 const ForgotPasswordModal = dynamic(() => import('@/components/ForgotPasswordModal').then((m) => m.ForgotPasswordModal), { ssr: false });
 const ConfirmModal = dynamic(() => import('@/components/ConfirmModal').then((m) => m.ConfirmModal), { ssr: false });
 const FloatingSettingsWidget = dynamic(() => import('@/components/FloatingSettingsWidget').then((m) => m.FloatingSettingsWidget), { ssr: false });
+const SESSION_CHANNEL_NAME = 'inkwell-auth-session';
 
 export default function Home() {
   // Store state & actions
@@ -50,9 +54,27 @@ export default function Home() {
   const noteToDeleteId = useAppStore((s) => s.noteToDeleteId);
   const setNoteToDeleteId = useAppStore((s) => s.setNoteToDeleteId);
   const noteEditorRef = useRef<NoteEditorHandle>(null);
+  const [socialOAuthResult, setSocialOAuthResult] = useState<string | null>(null);
+  const [authCheckComplete, setAuthCheckComplete] = useState(false);
+  const [hasEnteredWorkspace, setHasEnteredWorkspace] = useState(false);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const [logoutError, setLogoutError] = useState<string | null>(null);
+  const sessionChannelRef = useRef<BroadcastChannel | null>(null);
 
   // Server state & mutations via TanStack Query
-  const { notes, counts, saveNote, archiveToggle, deleteNote, clearCachedNotes } = useNotes();
+  const {
+    notes,
+    counts,
+    isLoading: notesLoading,
+    loadError: notesError,
+    retryFetch,
+    saveNote,
+    archiveToggle,
+    deleteNote,
+    clearCachedNotes,
+  } = useNotes();
+  const clearCachedNotesRef = useRef(clearCachedNotes);
+  clearCachedNotesRef.current = clearCachedNotes;
 
   // Initial load: restore themes from localStorage & check auth status
   useEffect(() => {
@@ -67,17 +89,31 @@ export default function Home() {
         const data = await res.json();
         if (data.user) {
           setUser(data.user);
+          setSessionExpired(false);
           if (data.user.colorTheme) setColorTheme(data.user.colorTheme);
           if (data.user.fontTheme) setFontTheme(data.user.fontTheme);
         } else {
           setUser(null);
+          if (data.sessionExpired) setSessionExpired(true);
         }
       } catch {
         setUser(null);
+      } finally {
+        setAuthCheckComplete(true);
       }
     };
     checkAuth();
   }, [setColorTheme, setFontTheme, setUser]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const result = params.get('social') ?? params.get('linkedin');
+    if (!result) return;
+    setHasEnteredWorkspace(true);
+    setSocialOAuthResult(result);
+    openSettings();
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.hash}`);
+  }, [openSettings]);
 
   // Calculate unique tags across the current note view.
   const noteCounts = useMemo(() => {
@@ -101,6 +137,136 @@ export default function Home() {
   const saveDraftBeforeLeaving = useCallback(async () => {
     return noteEditorRef.current?.saveDraftIfDirty() ?? true;
   }, []);
+
+  const handleSessionExpired = useCallback(async () => {
+    sessionChannelRef.current?.postMessage({ type: 'expired' });
+    const response = await fetch('/api/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'logout' }),
+    }).catch((error: unknown) => {
+      console.error('Could not revoke the expired session:', error);
+      return null;
+    });
+    if (response && !response.ok) {
+      console.error('Could not revoke the expired session:', response.status);
+    }
+    setUser(null);
+    setHasEnteredWorkspace(false);
+    setActiveView('all');
+    setActiveTag(null);
+    setSearchQuery('');
+    setSelectedNoteId(null);
+    setIsNewNoteMode(false);
+    clearCachedNotesRef.current();
+    setSessionExpired(true);
+  }, [
+    setActiveTag,
+    setActiveView,
+    setIsNewNoteMode,
+    setSearchQuery,
+    setSelectedNoteId,
+    setUser,
+  ]);
+
+  useEffect(() => {
+    if (!user) return;
+
+    let lastActivityAt = Date.now();
+    let lastHeartbeatAt = lastActivityAt;
+    let lastBroadcastAt = lastActivityAt;
+    let expired = false;
+    let idleTimer: ReturnType<typeof setTimeout>;
+    const channel = typeof BroadcastChannel === 'undefined'
+      ? null
+      : new BroadcastChannel(SESSION_CHANNEL_NAME);
+    sessionChannelRef.current = channel;
+
+    const expireSession = () => {
+      if (expired) return;
+      expired = true;
+      void handleSessionExpired();
+    };
+
+    const scheduleExpiration = () => {
+      clearTimeout(idleTimer);
+      const remainingMs = SESSION_IDLE_TIMEOUT_MS - (Date.now() - lastActivityAt);
+      idleTimer = setTimeout(expireSession, Math.max(0, remainingMs));
+    };
+
+    const resetIdleTimer = () => {
+      lastActivityAt = Date.now();
+      scheduleExpiration();
+
+      if (channel && lastActivityAt - lastBroadcastAt >= 1_000) {
+        lastBroadcastAt = lastActivityAt;
+        channel.postMessage({ type: 'activity', at: lastActivityAt });
+      }
+
+      if (lastActivityAt - lastHeartbeatAt < 60_000) return;
+      lastHeartbeatAt = lastActivityAt;
+      void fetch('/api/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'session-activity' }),
+      }).then((response) => {
+        if (response.status === 401) {
+          expireSession();
+        } else if (!response.ok) {
+          console.error('Could not refresh session activity:', response.status);
+        }
+      }).catch((error: unknown) => {
+        console.error('Could not refresh session activity:', error);
+      });
+    };
+
+    if (channel) {
+      channel.onmessage = (event: MessageEvent<unknown>) => {
+        if (!event.data || typeof event.data !== 'object') return;
+        const message = event.data as { type?: unknown; at?: unknown };
+        if (message.type === 'expired') {
+          expireSession();
+        } else if (
+          message.type === 'activity' &&
+          typeof message.at === 'number' &&
+          Number.isFinite(message.at) &&
+          message.at > lastActivityAt
+        ) {
+          lastActivityAt = message.at;
+          scheduleExpiration();
+        }
+      };
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastActivityAt >= SESSION_IDLE_TIMEOUT_MS) {
+        expireSession();
+      } else {
+        resetIdleTimer();
+      }
+    };
+
+    scheduleExpiration();
+    window.addEventListener('pointerdown', resetIdleTimer);
+    window.addEventListener('pointermove', resetIdleTimer);
+    window.addEventListener('keydown', resetIdleTimer);
+    window.addEventListener('scroll', resetIdleTimer, true);
+    window.addEventListener('touchstart', resetIdleTimer);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      clearTimeout(idleTimer);
+      window.removeEventListener('pointerdown', resetIdleTimer);
+      window.removeEventListener('pointermove', resetIdleTimer);
+      window.removeEventListener('keydown', resetIdleTimer);
+      window.removeEventListener('scroll', resetIdleTimer, true);
+      window.removeEventListener('touchstart', resetIdleTimer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (sessionChannelRef.current === channel) sessionChannelRef.current = null;
+      channel?.close();
+    };
+  }, [handleSessionExpired, user]);
 
   const handleNewNote = useCallback(async () => {
     if (!(await saveDraftBeforeLeaving())) return;
@@ -216,6 +382,29 @@ export default function Home() {
     await archiveToggle({ id, isArchived: !currentArchived });
   };
 
+  const handlePublishToSocial = async (noteId: string, accountIds: string[]) => {
+    if (!user) {
+      openAuthModal('login');
+      throw new Error('Sign in to publish to social networks.');
+    }
+    const response = await fetch('/api/social/publish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ noteId, accountIds, requestId: crypto.randomUUID() }),
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.error || 'Could not publish to selected social networks.');
+    }
+    return data.results as Array<{
+      accountId: string;
+      provider: string;
+      displayName: string;
+      status: string;
+      message: string;
+    }>;
+  };
+
   const handleDeleteConfirm = async () => {
     if (!noteToDeleteId) return;
     if (!user) {
@@ -231,13 +420,32 @@ export default function Home() {
 
   const handleLogout = async () => {
     if (!(await saveDraftBeforeLeaving())) return;
-    await fetch('/api/auth', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'logout' }),
-    });
+    setLogoutError(null);
+    try {
+      const response = await fetch('/api/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'logout' }),
+      });
+      if (!response.ok) throw new Error('The server could not revoke this session.');
+      sessionChannelRef.current?.postMessage({ type: 'expired' });
+    } catch (error) {
+      console.error('Sign out failed:', error);
+      setLogoutError('Sign out failed. Your session is still active; please try again.');
+      return;
+    }
     setUser(null);
+    setHasEnteredWorkspace(false);
     clearCachedNotes();
+    setActiveView('all');
+    setActiveTag(null);
+    setSearchQuery('');
+    setSelectedNoteId(null);
+    setIsNewNoteMode(false);
+  };
+
+  const handleExitGuest = () => {
+    setHasEnteredWorkspace(false);
     setActiveView('all');
     setActiveTag(null);
     setSearchQuery('');
@@ -248,9 +456,29 @@ export default function Home() {
   const selectedNote = useMemo(() => {
     return notes.find((n) => n.id === selectedNoteId) || null;
   }, [notes, selectedNoteId]);
+  const isWorkspaceVisible = Boolean(user) || hasEnteredWorkspace;
 
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-(--bg-main) text-(--text-main) transition-colors duration-150 relative" data-theme={colorTheme} data-font={fontTheme}>
+    <div
+      className={`${isWorkspaceVisible ? 'flex h-dvh overflow-hidden' : 'min-h-dvh'} relative w-full bg-(--bg-main) text-(--text-main) transition-colors duration-150`}
+      data-theme={colorTheme}
+      data-font={fontTheme}
+    >
+      {!authCheckComplete ? (
+        <div className="flex min-h-dvh w-full items-center justify-center" role="status" aria-label="Loading Inkwell">
+          <div className="flex items-center gap-3 text-(--text-muted)">
+            <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-(--primary)" />
+            <span className="text-sm font-semibold tracking-wide">Opening Inkwell…</span>
+          </div>
+        </div>
+      ) : !isWorkspaceVisible ? (
+        <LandingPage
+          onExplore={() => setHasEnteredWorkspace(true)}
+          onSignIn={() => openAuthModal('login')}
+          onRegister={() => openAuthModal('register')}
+        />
+      ) : (
+        <>
       {/* 1. Left Sidebar Navigation */}
       <Sidebar
         activeView={activeView}
@@ -263,6 +491,8 @@ export default function Home() {
         user={user}
         onOpenAuth={(view = 'login') => openAuthModal(view)}
         onLogout={handleLogout}
+        logoutError={logoutError}
+        onExitGuest={handleExitGuest}
         noteCounts={noteCounts}
         mobileOpen={mobileSidebarOpen}
         onCloseMobile={() => setMobileSidebarOpen(false)}
@@ -271,6 +501,9 @@ export default function Home() {
       {/* 2. Middle Note Directory Column */}
       <NoteList
         notes={notes}
+        isLoading={notesLoading}
+        loadError={notesError}
+        onRetryLoad={() => { void retryFetch(); }}
         selectedNoteId={selectedNoteId}
         onSelectNote={handleSelectNote}
         searchQuery={searchQuery}
@@ -292,7 +525,7 @@ export default function Home() {
       {/* 3. Right Main Note Editor / Reader Panel */}
       {/* On mobile: hidden by default (NoteList is default). Shown only when a note is selected or new note mode is active. On md+ always visible. */}
       <div
-        className={`flex-1 flex flex-col min-w-0 overflow-hidden ${
+        className={`motion-fade-up flex-1 flex flex-col min-w-0 overflow-hidden ${
           selectedNoteId !== null || isNewNoteMode ? 'flex' : 'hidden md:flex'
         }`}
       >
@@ -310,6 +543,7 @@ export default function Home() {
             }
             setNoteToDeleteId(id);
           }}
+          onPublishToSocial={handlePublishToSocial}
           onBackMobile={() => {
             void (async () => {
               if (!(await saveDraftBeforeLeaving())) return;
@@ -324,7 +558,28 @@ export default function Home() {
         />
       </div>
 
-      {/* Modals & Dialogs (Dynamic Imported) */}
+      {/* Mobile FAB — create new note. Visible on mobile only, hidden when NoteEditor is active */}
+      {!(selectedNoteId !== null || isNewNoteMode || mobileSidebarOpen) && (
+        <button
+          onClick={handleNewNote}
+          className="md:hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-40 px-6 py-3.5 bg-(--primary) text-(--primary-contrast) rounded-full shadow-2xl btn-interactive focus-ring flex items-center space-x-2 ring-2 ring-(--primary)/40"
+          aria-label="Create New Note"
+          title="Create New Note"
+        >
+          <Plus className="w-5 h-5" />
+          <span className="text-sm font-bold">New Note</span>
+        </button>
+      )}
+
+      {/* Floating & Draggable Settings & Theme Widget (All Viewports) */}
+      <FloatingSettingsWidget
+        onOpenSettings={openSettings}
+        isCovered={isSettingsOpen || authModal.isOpen || isForgotPasswordOpen || Boolean(noteToDeleteId)}
+      />
+        </>
+      )}
+
+      {/* Shared dialogs are available from both the landing page and workspace. */}
       <SettingsModal
         isOpen={isSettingsOpen}
         onClose={closeSettings}
@@ -350,14 +605,18 @@ export default function Home() {
             });
           }
         }}
+        isAuthenticated={Boolean(user)}
+        oauthResult={socialOAuthResult}
       />
 
       <AuthModal
         isOpen={authModal.isOpen}
         initialView={authModal.view}
         onClose={closeAuthModal}
-        onAuthSuccess={(u) => {
-          setUser(u);
+        onAuthSuccess={(authenticatedUser) => {
+          setUser(authenticatedUser);
+          setHasEnteredWorkspace(true);
+          setSessionExpired(false);
         }}
         onOpenForgotPassword={openForgotPassword}
       />
@@ -376,22 +635,13 @@ export default function Home() {
         onConfirm={handleDeleteConfirm}
         onClose={() => setNoteToDeleteId(null)}
       />
-
-      {/* Mobile FAB — create new note. Visible on mobile only, hidden when NoteEditor is active */}
-      {!(selectedNoteId !== null || isNewNoteMode) && (
-        <button
-          onClick={handleNewNote}
-          className="md:hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-40 px-6 py-3.5 bg-(--primary) text-(--primary-contrast) rounded-full shadow-2xl btn-interactive focus-ring flex items-center space-x-2 ring-2 ring-(--primary)/40"
-          aria-label="Create New Note"
-          title="Create New Note"
-        >
-          <Plus className="w-5 h-5" />
-          <span className="text-sm font-bold">New Note</span>
-        </button>
-      )}
-
-      {/* Floating & Draggable Settings & Theme Widget (All Viewports) */}
-      <FloatingSettingsWidget onOpenSettings={openSettings} />
+      <SessionExpiredModal
+        isOpen={sessionExpired && !authModal.isOpen}
+        onSignIn={() => {
+          setSessionExpired(false);
+          openAuthModal('login');
+        }}
+      />
     </div>
   );
 }

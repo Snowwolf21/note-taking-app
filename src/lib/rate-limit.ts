@@ -47,10 +47,14 @@ async function getRedisClient() {
   }
 
   if (!redisClient.isOpen) {
-   redisClient.connect().catch((error: unknown) => {
-      redisConnection = undefined;
-      throw error;
-    });
+    if (!redisConnection) {
+      redisConnection = redisClient.connect()
+        .then(() => undefined)
+        .catch((error: unknown) => {
+          redisConnection = undefined;
+          throw error;
+        });
+    }
     await redisConnection;
   }
 

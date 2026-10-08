@@ -25,9 +25,9 @@ const firaCode = Fira_Code({
 });
 
 export const metadata: Metadata = {
-  title: 'Inkwell - Note Taking Web App',
+  title: 'Inkwell — A calmer home for your thoughts',
   description:
-    'Full-stack accessible note-taking application with dark mode, customizable font themes, tags, instant search, and full keyboard navigation.',
+    'Capture ideas, organize notes, save drafts, and pick up your thoughts whenever you are ready.',
 };
 
 export default function RootLayout({
@@ -35,7 +35,10 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" className={`${inter.variable} ${lora.variable} ${firaCode.variable}`}>
-      <body className="antialiased min-h-screen bg-(--bg-main) text-(--text-main) font-(--font-family-active) transition-colors duration-200">
+      <body
+        className="antialiased min-h-screen bg-(--bg-main) text-(--text-main) transition-colors duration-200"
+        style={{ fontFamily: 'var(--font-family-active)' }}
+      >
         <Providers>{children}</Providers>
       </body>
     </html>

@@ -22,8 +22,10 @@ async function fetchNotes(
   if (searchQuery) params.set('search', searchQuery);
 
   const res = await fetch(`/api/notes?${params.toString()}`);
-  if (!res.ok) throw new Error('Failed to fetch notes');
   const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to fetch notes');
+  }
   return {
     notes: data.notes as NoteItem[],
     counts: data.counts as NoteCounts,
@@ -81,7 +83,7 @@ export function useNotes() {
   const queryKey = ['notes', noteOwnerKey, activeView, activeTag, searchQuery] as const;
 
   // ── Fetch ─────────────────────────────────────────────────────────────────
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey,
     queryFn: () => fetchNotes(activeView, activeTag, searchQuery),
   });
@@ -115,6 +117,8 @@ export function useNotes() {
     notes,
     counts,
     isLoading,
+    loadError: isError ? (error instanceof Error ? error.message : 'Failed to fetch notes') : null,
+    retryFetch: () => refetch(),
     saveNote: saveNoteMutation,
     archiveToggle,
     deleteNote: removeNote,

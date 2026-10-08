@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { X, Mail, KeyRound, CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react';
+import { useDialogFocus } from '@/hooks/useDialogFocus';
 
 interface ForgotPasswordModalProps {
   isOpen: boolean;
@@ -22,16 +23,8 @@ export function ForgotPasswordModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    if (isOpen) {
-      window.addEventListener('keydown', handleKeyDown);
-    }
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(isOpen, dialogRef, onClose);
 
   if (!isOpen) return null;
 
@@ -86,12 +79,14 @@ export function ForgotPasswordModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+      className="motion-fade-in fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-labelledby="forgot-password-title"
+      tabIndex={-1}
     >
-      <div className="w-full max-w-lg max-h-[70vh] bg-(--bg-surface) border border-(--border-color) rounded-xl shadow-2xl overflow-hidden p-6 space-y-5 animate-in fade-in zoom-in-95">
+      <div className="motion-dialog-enter w-full max-w-lg max-h-[70vh] bg-(--bg-surface) border border-(--border-color) rounded-xl shadow-2xl overflow-hidden p-6 space-y-5">
         <div className="flex items-center justify-between gap-2 border-b border-(--border-color)  pb-3">
           <h2 id="forgot-password-title" className="text-xl font-bold text-(--text-main) flex items-center space-x-2">
             <RefreshCw className="w-5 h-5 text-(--primary)" />

@@ -5,9 +5,10 @@ import { Settings } from 'lucide-react';
 
 interface FloatingSettingsWidgetProps {
   onOpenSettings: () => void;
+  isCovered?: boolean;
 }
 
-export function FloatingSettingsWidget({ onOpenSettings }: FloatingSettingsWidgetProps) {
+export function FloatingSettingsWidget({ onOpenSettings, isCovered = false }: FloatingSettingsWidgetProps) {
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const dragOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -134,7 +135,8 @@ export function FloatingSettingsWidget({ onOpenSettings }: FloatingSettingsWidge
         !position ? 'bottom-20 right-4' : ''
       } ${
         isDragging ? 'scale-105 shadow-2xl ring-4 ring-(--primary)/50' : 'hover:scale-105 ring-2 ring-(--primary)/40'
-      }`}
+      } ${isCovered ? 'invisible pointer-events-none' : ''}`}
+      aria-hidden={isCovered}
       title="Drag anywhere or click for Settings & Themes"
       aria-label="Appearance & Theme Settings Widget (Draggable)"
     >

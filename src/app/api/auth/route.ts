@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { cookies } from 'next/headers';
 import { z } from 'zod';
 import { randomInt, createHash } from 'crypto';
 import { db } from '@/lib/db';
@@ -7,7 +8,7 @@ import {
   verifyPassword,
   signToken,
   setAuthCookie,
-  clearAuthCookie,
+  revokeCurrentAuthSession,
   getCurrentUser,
 } from '@/lib/auth';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
@@ -47,11 +48,13 @@ const UpdateSettingsSchema = z.object({
 
 
 export async function GET() {
+  const cookieStore = await cookies();
+  const hadAuthCookie = Boolean(cookieStore.get('auth_token')?.value);
   const user = await getCurrentUser();
   if (!user) {
-    return NextResponse.json({ user: null }, { status: 200 });
+    return NextResponse.json({ user: null, sessionExpired: hadAuthCookie }, { status: 200 });
   }
-  return NextResponse.json({ user }, { status: 200 });
+  return NextResponse.json({ user, sessionExpired: false }, { status: 200 });
 }
 
 export async function POST(req: Request) {
@@ -157,7 +160,15 @@ export async function POST(req: Request) {
 
     // 3. LOGOUT
     if (action === 'logout') {
-      await clearAuthCookie();
+      await revokeCurrentAuthSession();
+      return NextResponse.json({ success: true });
+    }
+
+    if (action === 'session-activity') {
+      const currentUser = await getCurrentUser();
+      if (!currentUser) {
+        return NextResponse.json({ error: 'Session expired' }, { status: 401 });
+      }
       return NextResponse.json({ success: true });
     }
 

@@ -1,7 +1,9 @@
 import bcrypt from 'bcryptjs';
 import { SignJWT, jwtVerify } from 'jose';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { db } from './db';
+import { SESSION_IDLE_TIMEOUT_MS } from './session-constants';
 
 const jwtSecretEnv = process.env.JWT_SECRET;
 if (!jwtSecretEnv) {
@@ -15,6 +17,7 @@ const JWT_SECRET = new TextEncoder().encode(jwtSecretEnv);
 
 const TOKEN_COOKIE_NAME = 'auth_token';
 const GUEST_COOKIE_NAME = 'guest_token';
+const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
 
 export interface UserSession {
   id: string;
@@ -24,11 +27,17 @@ export interface UserSession {
   colorTheme: string;
 }
 
+interface AuthTokenPayload {
+  userId: string;
+  email: string;
+  sessionId: string;
+}
+
 export async function getOrCreateGuestId(): Promise<string> {
   const cookieStore = await cookies();
   let guestId = cookieStore.get(GUEST_COOKIE_NAME)?.value;
   if (!guestId) {
-    guestId = `guest_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
+    guestId = `guest_${randomBytes(32).toString('base64url')}`;
     cookieStore.set(GUEST_COOKIE_NAME, guestId, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
@@ -49,17 +58,32 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
 }
 
 export async function signToken(payload: { userId: string; email: string }): Promise<string> {
-  return new SignJWT(payload)
-    .setProtectedHeader({ alg: 'HS256' })
-    .setIssuedAt()
-    .setExpirationTime('1h')
-    .sign(JWT_SECRET);
+  const sessionId = randomUUID();
+  await db.authSession.create({ data: { id: sessionId, userId: payload.userId } });
+  try {
+    return await new SignJWT({ ...payload, sessionId })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setIssuedAt()
+      .setExpirationTime(`${SESSION_MAX_AGE_SECONDS}s`)
+      .sign(JWT_SECRET);
+  } catch (error) {
+    await db.authSession.delete({ where: { id: sessionId } });
+    throw error;
+  }
 }
 
-export async function verifyToken(token: string) {
+export async function verifyToken(token: string): Promise<AuthTokenPayload | null> {
   try {
     const verified = await jwtVerify(token, JWT_SECRET);
-    return verified.payload as { userId: string; email: string };
+    const { userId, email, sessionId } = verified.payload;
+    if (
+      typeof userId !== 'string' ||
+      typeof email !== 'string' ||
+      typeof sessionId !== 'string'
+    ) {
+      return null;
+    }
+    return { userId, email, sessionId };
   } catch {
     return null;
   }
@@ -72,12 +96,19 @@ export async function setAuthCookie(token: string) {
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
     path: '/',
-    maxAge: 60 * 60 * 1, // 1 hour
+    maxAge: SESSION_MAX_AGE_SECONDS,
   });
 }
 
-export async function clearAuthCookie() {
+export async function revokeCurrentAuthSession() {
   const cookieStore = await cookies();
+  const token = cookieStore.get(TOKEN_COOKIE_NAME)?.value;
+  const payload = token ? await verifyToken(token) : null;
+  if (payload) {
+    await db.authSession.deleteMany({
+      where: { id: payload.sessionId, userId: payload.userId },
+    });
+  }
   cookieStore.set(TOKEN_COOKIE_NAME, '', {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
@@ -97,14 +128,30 @@ export async function getCurrentUser(): Promise<UserSession | null> {
     const payload = await verifyToken(token);
     if (!payload?.userId) return null;
 
-    const user = await db.user.findUnique({
-      where: { id: payload.userId },
+    const now = new Date();
+    const session = await db.authSession.findUnique({
+      where: { id: payload.sessionId },
+      include: { user: true },
     });
+    if (!session || session.userId !== payload.userId) return null;
 
-    return user;
+    if (now.getTime() - session.lastActivityAt.getTime() >= SESSION_IDLE_TIMEOUT_MS) {
+      await db.authSession.deleteMany({
+        where: {
+          id: session.id,
+          lastActivityAt: { lte: new Date(now.getTime() - SESSION_IDLE_TIMEOUT_MS) },
+        },
+      });
+      return null;
+    }
+
+    await db.authSession.update({
+      where: { id: session.id },
+      data: { lastActivityAt: now },
+    });
+    return session.user;
   } catch (error) {
     console.error('Error fetching current user:', error);
     return null;
   }
 }
-

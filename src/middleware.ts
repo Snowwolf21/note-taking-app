@@ -46,6 +46,20 @@ async function verifyHmacSignature(body: string, signature: string, secret: stri
   }
 }
 
+function isSameOriginRequest(request: NextRequest): boolean {
+  const originHeader = request.headers.get('origin');
+  if (!originHeader) return false;
+
+  try {
+    const origin = new URL(originHeader);
+    return origin.origin === request.nextUrl.origin &&
+      origin.username === '' &&
+      origin.password === '';
+  } catch {
+    return false;
+  }
+}
+
 export async function middleware(request: NextRequest) {
   const secret = process.env.API_SIGNING_SECRET;
   const path = request.nextUrl.pathname;
@@ -57,7 +71,11 @@ export async function middleware(request: NextRequest) {
   if (mutatingMethods.includes(method)) {
     const hasSessionCookie = request.cookies.has('auth_token') || request.cookies.has('guest_token');
     
-    // First-party browser sessions authenticated via cookies are trusted and bypass HMAC signature check
+    if (hasSessionCookie && !isSameOriginRequest(request)) {
+      return NextResponse.json({ error: 'Cross-origin request rejected' }, { status: 403 });
+    }
+
+    // Same-origin browser sessions bypass HMAC; other clients must sign the request.
     if (!hasSessionCookie) {
       const signature = request.headers.get('x-signature');
       if (!signature) {

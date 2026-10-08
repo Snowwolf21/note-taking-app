@@ -1,24 +1,26 @@
 # Inkwell — Smart Notes Workspace
 
-A full-stack, production-grade note-taking web application built with **Next.js 15**, **React 19**, and a custom file-based persistence layer. Designed as a portfolio-quality project demonstrating real-world authentication, responsive UI, accessibility, and clean full-stack architecture.
+A full-stack note-taking web application built with **Next.js 15**, **React 19**, and **Prisma with a libSQL/SQLite adapter**. The project demonstrates authentication, responsive UI, and full-stack application architecture.
 
 ---
 
 ## 📸 Features
 
+- ✅ Public landing page with guest, sign-in, and account creation paths
 - ✅ Create, read, update, and delete notes
 - ✅ Save unfinished notes as drafts and publish them later
 - ✅ Archive / restore notes
-- ✅ Filter notes by tag and view (All / Archived)
+- ✅ Filter notes by tag and view (All / Archived / Drafts)
 - ✅ Real-time full-text search (title, content, tags)
 - ✅ 4 colour themes: Dark, Light, Sepia, Slate
 - ✅ 3 font themes: Sans-serif, Serif, Monospace
-- ✅ Edit / Preview mode with Markdown support
+- ✅ Edit / Preview mode with plain-text content and preserved whitespace
 - ✅ User authentication: Register, Login, Logout
 - ✅ Forgot password / Reset password flow (secure 6-digit PIN)
+- ✅ Multi-destination social publishing to Facebook Pages, X, LinkedIn, and Threads (requires per-provider access and app credentials)
 - ✅ Guest mode with demo notes (no sign-in required)
 - ✅ Fully responsive: Mobile, Tablet, Desktop
-- ✅ 100% keyboard navigable with visible focus rings
+- ✅ Keyboard shortcuts and visible focus indicators, with keyboard support for primary workflows
 - ✅ Draggable floating settings widget
 
 ---
@@ -29,7 +31,7 @@ A full-stack, production-grade note-taking web application built with **Next.js 
 
 | Technology | Version | Why This Choice |
 |------------|---------|----------------|
-| **Next.js** | 15.1.0 | App Router with React Server Components, built-in API routes, and file-based routing make it the gold standard for modern full-stack React apps. Eliminates the need for a separate Express server. |
+| **Next.js** | 15.5.x | App Router, React Server Components, and built-in API routes provide the full-stack application framework without a separate Express server. |
 | **React** | 19 | Latest stable version with concurrent rendering improvements. |
 | **TypeScript** | 5.7 | Catches type errors at compile time, enforces API contracts between components, and makes refactoring safe. Every prop, hook return, and API response shape is typed. |
 | **Tailwind CSS** | 4.0 | Utility-first CSS with CSS custom property (variable) theming. Tailwind v4's new syntax (`bg-(--primary)`) enables clean runtime theme switching without any JavaScript. |
@@ -60,7 +62,9 @@ src/
 │   └── api/
 │       ├── auth/route.ts     # All auth actions via POST body action field
 │       ├── v1/notes/         # Version 1 note API
-│       └── v2/notes/         # Version 2 note API
+│       ├── v2/notes/         # Version 2 note API
+│       ├── integrations/linkedin/ # Existing LinkedIn OAuth callback compatibility
+│       └── social/               # Multi-provider account connections and publishing
 ├── components/
 │   ├── Sidebar.tsx           # Left nav: views, tags, user profile
 │   ├── NoteList.tsx          # Middle column: note cards with actions
@@ -84,9 +88,19 @@ src/
 
 ### Notes and drafts
 
-Notes are stored per owner. Drafts use the same note record with `isDraft=true`, so saving a draft and publishing it later never creates duplicate notes. The editor offers separate **Save Draft** and **Save/Publish** actions. An incomplete publish attempt is saved as a draft; leaving the editor saves changed work as a draft, while leaving an untouched editor does not create a blank draft. Drafts are listed separately from regular and archived notes and require sign-in.
+Notes are stored per owner. Signed-in notes reference a user row; guest notes use a separate opaque guest-session ID, so they do not violate the user foreign key or appear to other guest sessions. Drafts use the same note record with `isDraft=true`, so saving a draft and publishing it later never creates duplicate notes. The editor offers separate **Save Draft** and **Save/Publish** actions. An incomplete publish attempt is saved as a draft; leaving the editor saves changed work as a draft, while leaving an untouched editor does not create a blank draft. Drafts are listed separately from regular and archived notes and require sign-in.
 
-The schema change is in `prisma/migrations/20261007105000_add_note_drafts/migration.sql`. Apply this migration to the configured database before deploying code that uses drafts.
+The schema changes are in `prisma/migrations/20261007105000_add_note_drafts/migration.sql` and `prisma/migrations/20261007192000_add_guest_note_ownership/migration.sql`. Apply both migrations to the configured database before deploying code that uses drafts and guest ownership.
+
+### Social publishing
+
+The editor lets a signed-in user select one or more connected destinations, or **Select all** currently eligible destinations. The supported providers are Facebook Pages (not personal profiles), X, LinkedIn member profiles, and Threads profiles. Each destination receives an independent publish attempt and result; a failure on one provider does not undo posts that succeeded elsewhere. Unsaved edits must be saved first. Publishing does not alter the note or draft.
+
+Before enabling a provider, create its developer app, configure its server-side credentials, register the callback URL, and obtain any required platform product access or App Review approval. All callback URLs use `{APP_URL}/api/social/{provider}/callback`, except LinkedIn, which keeps its existing `LINKEDIN_REDIRECT_URI` callback. Use a six-digit active LinkedIn REST API version and supported Facebook/Threads Graph API versions. X posting is pay-per-use. Facebook connects eligible Pages and requires Page publishing permissions; personal Facebook profiles are not supported.
+
+All provider access tokens are encrypted at rest with AES-256-GCM and never sent to the browser. OAuth uses one-time user-bound state; X additionally uses PKCE. Social publishing requires a same-origin request and is rate-limited. Each destination's attempt is tracked independently; unknown outcomes are not automatically retried to avoid duplicate posts.
+
+Apply `prisma/migrations/20261007193500_add_social_destinations/migration.sql` after the existing migrations. It preserves existing LinkedIn connections by importing them as LinkedIn member destinations.
 
 ### State Management Design
 
@@ -98,7 +112,7 @@ UI-only state that any component needs to read or set:
 
 - `selectedNoteId` — which note is open in the editor
 - `isNewNoteMode` — whether a blank new note editor is showing
-- `activeView` (`all` | `archived`) — current list filter
+- `activeView` (`all` | `archived` | `drafts`) — current list filter
 - `activeTag` — active tag pill filter
 - `searchQuery` — live search string
 - `user` — authenticated user object (`null` for guests)
@@ -280,13 +294,13 @@ npm install
 echo "JWT_SECRET=$(node -e "console.log(require('crypto').randomBytes(48).toString('hex'))")" > .env.local
 echo "REDIS_URL=redis://localhost:6379" >> .env.local
 
-# 4. Apply the initial SQL migration to the configured database, then start Redis and the app
+# 4. Apply the SQL migrations to the configured database, then start Redis and the app
 npm run dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000).
 
-The app starts in guest mode and seeds demo notes automatically on first load. The database schema must be created first by applying [`prisma/migrations/20260824063844_init/migration.sql`](./prisma/migrations/20260824063844_init/migration.sql) to the configured database. Prisma Client does not create tables automatically; for a libSQL/Turso URL, apply the SQL using the database provider's SQL interface.
+The app starts in guest mode and seeds demo notes automatically on first load. Apply the initial migration and each feature migration in order to the configured database. Prisma Client does not create tables automatically; for a libSQL/Turso URL, apply the SQL using the database provider's SQL interface.
 
 ### Environment Variables
 
@@ -295,13 +309,25 @@ The app starts in guest mode and seeds demo notes automatically on first load. T
 | `JWT_SECRET` | ✅ Yes | Min 32-character random string for signing JWT tokens. **Never commit this to version control.** |
 | `DATABASE_URL` | Optional locally; required for a remote database | SQLite file URL or libSQL/Turso connection URL. When omitted, the app uses `prisma/dev.db`. |
 | `DATABASE_AUTH_TOKEN` | Required for authenticated remote libSQL/Turso databases | Authentication token for the configured database. |
-| `REDIS_URL` | ✅ Yes for rate-limited auth actions | Redis connection URL for the shared, atomic rate limiter (for example, `redis://localhost:6379`). Requests fail closed if Redis is unavailable. |
+| `REDIS_URL` | ✅ Yes for rate-limited auth and LinkedIn publishing | Redis connection URL for the shared, atomic rate limiter (for example, `redis://localhost:6379`). Protected requests fail closed if Redis is unavailable. |
+| `APP_URL` | Required for social publishing | Canonical app origin (for example, `https://notes.example.com`). |
+| `LINKEDIN_CLIENT_ID` | Required for LinkedIn | LinkedIn developer app client ID. |
+| `LINKEDIN_CLIENT_SECRET` | Required for LinkedIn | LinkedIn developer app secret; server-side only. |
+| `LINKEDIN_REDIRECT_URI` | Required for LinkedIn | Exact registered callback URL: `${APP_URL}/api/integrations/linkedin/callback`. |
+| `LINKEDIN_VERSION` | Required for publishing | Active six-digit LinkedIn REST API version. |
+| `SOCIAL_TOKEN_ENCRYPTION_KEY` | Required for social publishing | 32-byte (64 hex character) key for encrypting provider access tokens. Back it up securely; changing it makes stored tokens unreadable. |
+| `FACEBOOK_APP_ID` / `FACEBOOK_APP_SECRET` | Required for Facebook Pages | Meta developer app credentials. |
+| `FACEBOOK_GRAPH_VERSION` | Required for Facebook Pages | Supported Graph API version in `vNN.N` format. |
+| `X_CLIENT_ID` | Required for X | X OAuth 2.0 client ID with user-context `tweet.write` access. |
+| `X_CLIENT_SECRET` | Optional for public PKCE clients | X OAuth client secret, if the registered app is confidential. |
+| `THREADS_APP_ID` / `THREADS_APP_SECRET` | Required for Threads | Meta Threads app credentials. |
+| `THREADS_GRAPH_VERSION` | Required for Threads | Supported Threads Graph API version in `vNN.N` format. |
 
 ---
 
 ## 📁 Data Storage
 
-Prisma persists users, notes, drafts, and password reset tokens in the SQLite/libSQL database configured by `DATABASE_URL`. When it is unset, local development uses `prisma/dev.db`. Apply the checked-in Prisma migrations before starting the application, including the note-draft migration.
+Prisma persists users, notes, drafts, password reset tokens, LinkedIn connections, and publish-attempt records in the SQLite/libSQL database configured by `DATABASE_URL`. When it is unset, local development uses `prisma/dev.db`. Apply the checked-in Prisma migrations before starting the application, including the note-draft and LinkedIn migrations.
 
 ---
 

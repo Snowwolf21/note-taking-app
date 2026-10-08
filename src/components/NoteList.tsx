@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useRef, useEffect, useState } from 'react';
-import { Search, Plus, Tag, Calendar, Archive, ArchiveRestore, Trash2, FileText, Menu } from 'lucide-react';
+import { Search, Plus, Tag, Calendar, Archive, ArchiveRestore, Trash2, FileText, Menu, LoaderCircle } from 'lucide-react';
 import type { NotesView } from '@/store/useAppStore';
 
 export interface NoteItem {
@@ -17,6 +17,9 @@ export interface NoteItem {
 
 interface NoteListProps {
   notes: NoteItem[];
+  isLoading: boolean;
+  loadError: string | null;
+  onRetryLoad: () => void;
   selectedNoteId: string | null;
   onSelectNote: (id: string) => void;
   searchQuery: string;
@@ -34,6 +37,9 @@ interface NoteListProps {
 
 export function NoteList({
   notes,
+  isLoading,
+  loadError,
+  onRetryLoad,
   selectedNoteId,
   onSelectNote,
   searchQuery,
@@ -111,7 +117,7 @@ export function NoteList({
 
   return (
     <div
-      className={`w-full md:w-80 xl:w-96 bg-(--bg-surface) border-r border-(--border-color) flex-col h-full shrink-0 relative ${
+      className={`motion-fade-up w-full md:w-80 xl:w-96 bg-(--bg-surface) border-r border-(--border-color) flex-col h-full shrink-0 relative ${
         selectedNoteId !== null || isNewNoteMode ? 'hidden md:flex' : 'flex'
       }`}
       aria-label="Notes Directory"
@@ -208,10 +214,35 @@ export function NoteList({
         onKeyDown={handleListKeyDown}
         tabIndex={0}
         role="region"
-        aria-label="Note List Items (Use Up and Down Arrow keys to navigate)"
+        aria-label="Note list"
         className="flex-1 overflow-y-auto p-3 space-y-2 focus-ring outline-none"
       >
-        {notes.length === 0 ? (
+        {loadError && notes.length > 0 && (
+          <p className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-400" role="alert">
+            Notes could not be refreshed: {loadError}
+            <button type="button" onClick={onRetryLoad} className="ml-2 font-bold underline focus-ring">
+              Retry
+            </button>
+          </p>
+        )}
+        {isLoading ? (
+          <div className="p-8 text-center space-y-3 text-(--text-muted)" role="status" aria-live="polite">
+            <LoaderCircle className="w-8 h-8 mx-auto animate-spin text-(--primary)" aria-hidden="true" />
+            <p className="text-sm font-medium">Loading notes…</p>
+          </div>
+        ) : loadError && notes.length === 0 ? (
+          <div className="p-8 text-center space-y-3 text-(--text-muted)" role="alert">
+            <p className="text-sm font-medium text-red-400">Notes couldn’t be loaded.</p>
+            <p className="text-xs">{loadError}</p>
+            <button
+              type="button"
+              onClick={onRetryLoad}
+              className="px-3 py-2 rounded-lg bg-(--primary) text-(--primary-contrast) text-xs font-semibold focus-ring"
+            >
+              Try again
+            </button>
+          </div>
+        ) : notes.length === 0 ? (
           <div className="p-8 text-center space-y-3 text-(--text-muted) my-auto">
             {activeView === 'archived' ? (
               <Archive className="w-10 h-10 mx-auto opacity-40 text-(--primary)" />
@@ -235,7 +266,7 @@ export function NoteList({
             return (
               <div
                 key={note.id}
-                className={`group relative rounded-xl border transition-all ${
+                className={`group relative rounded-xl border transition-all duration-200 hover:-translate-y-0.5 ${
                   isSelected
                     ? 'border-(--primary) bg-(--primary)/10 ring-1 ring-(--primary) shadow-sm'
                     : 'border-(--border-color) bg-(--bg-card) hover:bg-(--bg-surface-hover)'
@@ -246,7 +277,7 @@ export function NoteList({
                 <button
                   onClick={() => onSelectNote(note.id)}
                   className="w-full text-left p-3.5 space-y-2 focus-ring rounded-xl pr-16"
-                  aria-selected={isSelected}
+                  aria-current={isSelected ? 'true' : undefined}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <h3 className={`text-sm text-(--text-main) line-clamp-1 ${ isSelected ? 'font-bold' : 'font-semibold' }`}>

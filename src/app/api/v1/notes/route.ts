@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@/lib/db';
-import { getCurrentUser, getOrCreateGuestId } from '@/lib/auth';
+import { getCurrentUser } from '@/lib/auth';
+import { getNoteOwner, getNoteOwnerWhere } from '@/lib/note-ownership';
 
 // ─── Zod Schemas ─────────────────────────────────────────────────────────────
 
@@ -88,7 +89,8 @@ export async function NotesList() {
 export async function GET(req: Request) {
   try {
     const currentUser = await getCurrentUser();
-    const ownerId = currentUser ? currentUser.id : await getOrCreateGuestId();
+    const owner = await getNoteOwner(currentUser);
+    const ownerWhere = getNoteOwnerWhere(owner);
 
     const { searchParams } = new URL(req.url);
     const tag = searchParams.get('tag');
@@ -101,12 +103,12 @@ export async function GET(req: Request) {
     }
 
     // Check count for user/guest session, seed if 0 notes exist
-    const count = await db.note.count({ where: { userId: ownerId } });
+    const count = await db.note.count({ where: ownerWhere });
     if (count === 0) {
       for (const demoNote of INITIAL_DEMO_NOTES) {
         await db.note.create({
           data: {
-            userId: ownerId,
+            ...owner,
             title: demoNote.title,
             content: demoNote.content,
             tags: JSON.stringify(demoNote.tags),
@@ -117,12 +119,12 @@ export async function GET(req: Request) {
     }
 
     const whereClause = drafts
-      ? { userId: ownerId, isDraft: true }
-      : { userId: ownerId, isDraft: false, isArchived: archived };
+      ? { ...ownerWhere, isDraft: true }
+      : { ...ownerWhere, isDraft: false, isArchived: archived };
     const [allCount, archivedCount, draftsCount] = await Promise.all([
-      db.note.count({ where: { userId: ownerId, isDraft: false, isArchived: false } }),
-      db.note.count({ where: { userId: ownerId, isDraft: false, isArchived: true } }),
-      db.note.count({ where: { userId: ownerId, isDraft: true } }),
+      db.note.count({ where: { ...ownerWhere, isDraft: false, isArchived: false } }),
+      db.note.count({ where: { ...ownerWhere, isDraft: false, isArchived: true } }),
+      db.note.count({ where: { ...ownerWhere, isDraft: true } }),
     ]);
 
     let notes = await db.note.findMany({
@@ -165,7 +167,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const currentUser = await getCurrentUser();
-    const ownerId = currentUser ? currentUser.id : await getOrCreateGuestId();
+    const owner = await getNoteOwner(currentUser);
     const body = await req.json();
 
     const parsed = CreateNoteSchema.safeParse(body);
@@ -179,7 +181,7 @@ export async function POST(req: Request) {
 
     const note = await db.note.create({
       data: {
-        userId: ownerId,
+        ...owner,
         title: title.trim(),
         content: content.trim(),
         tags: JSON.stringify(tags),

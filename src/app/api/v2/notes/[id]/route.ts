@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@/lib/db';
-import { getCurrentUser, getOrCreateGuestId } from '@/lib/auth';
+import { getCurrentUser } from '@/lib/auth';
+import { getNoteOwner, ownsNote } from '@/lib/note-ownership';
 
 // ─── Zod Schemas ─────────────────────────────────────────────────────────────
 
@@ -24,7 +25,7 @@ export async function GET(
   try {
     const { id } = await params;
     const currentUser = await getCurrentUser();
-    const expectedId = currentUser ? currentUser.id : await getOrCreateGuestId();
+    const owner = await getNoteOwner(currentUser);
 
     const note = await db.note.findUnique({
       where: { id },
@@ -34,7 +35,7 @@ export async function GET(
       return NextResponse.json({ error: 'Note not found' }, { status: 404 });
     }
 
-    if (note.userId !== expectedId) {
+    if (!ownsNote(note, owner)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
@@ -70,7 +71,7 @@ export async function PUT(
   try {
     const { id } = await params;
     const currentUser = await getCurrentUser();
-    const expectedId = currentUser ? currentUser.id : await getOrCreateGuestId();
+    const owner = await getNoteOwner(currentUser);
     const body = await req.json();
     const parsed = UpdateNoteSchema.safeParse(body);
     if (!parsed.success) {
@@ -83,7 +84,7 @@ export async function PUT(
       return NextResponse.json({ error: 'Note not found' }, { status: 404 });
     }
 
-    if (existing.userId !== expectedId) {
+    if (!ownsNote(existing, owner)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
@@ -132,7 +133,7 @@ export async function PATCH(
   try {
     const { id } = await params;
     const currentUser = await getCurrentUser();
-    const expectedId = currentUser ? currentUser.id : await getOrCreateGuestId();
+    const owner = await getNoteOwner(currentUser);
     const body = await req.json();
 
     const parsed = ArchiveNoteSchema.safeParse(body);
@@ -146,7 +147,7 @@ export async function PATCH(
       return NextResponse.json({ error: 'Note not found' }, { status: 404 });
     }
 
-    if (existing.userId !== expectedId) {
+    if (!ownsNote(existing, owner)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
@@ -179,14 +180,14 @@ export async function DELETE(
   try {
     const { id } = await params;
     const currentUser = await getCurrentUser();
-    const expectedId = currentUser ? currentUser.id : await getOrCreateGuestId();
+    const owner = await getNoteOwner(currentUser);
 
     const existing = await db.note.findUnique({ where: { id } });
     if (!existing) {
       return NextResponse.json({ error: 'Note not found' }, { status: 404 });
     }
 
-    if (existing.userId !== expectedId) {
+    if (!ownsNote(existing, owner)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 

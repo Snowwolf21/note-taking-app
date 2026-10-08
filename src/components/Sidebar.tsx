@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useRef } from 'react';
 import {
   FileText,
   Archive,
@@ -13,6 +13,7 @@ import {
   Key,
 } from 'lucide-react';
 import type { NotesView } from '@/store/useAppStore';
+import { useDialogFocus } from '@/hooks/useDialogFocus';
 
 interface SidebarProps {
   activeView: NotesView;
@@ -25,6 +26,8 @@ interface SidebarProps {
   user: any;
   onOpenAuth: (view?: 'login' | 'register' | 'changePassword') => void;
   onLogout: () => void;
+  logoutError: string | null;
+  onExitGuest: () => void;
   noteCounts: { all: number; archived: number; drafts: number; tagsMap: Record<string, number> };
   mobileOpen: boolean;
   onCloseMobile: () => void;
@@ -41,10 +44,15 @@ export function Sidebar({
   user,
   onOpenAuth,
   onLogout,
+  logoutError,
+  onExitGuest,
   noteCounts,
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
+  const sidebarRef = useRef<HTMLElement>(null);
+  useDialogFocus(mobileOpen, sidebarRef, onCloseMobile, { inertBackground: false });
+
   return (
     <>
       {/* Mobile Backdrop Overlay */}
@@ -57,10 +65,14 @@ export function Sidebar({
       )}
 
       <aside
+        ref={sidebarRef}
         className={`fixed lg:static top-0 left-0 bottom-0 z-40 w-64 bg-(--bg-surface) border-r border-(--border-color) flex flex-col justify-between p-4 transition-transform duration-200 ease-in-out shrink-0 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
         aria-label="Main Navigation Sidebar"
+        role={mobileOpen ? 'dialog' : undefined}
+        aria-modal={mobileOpen ? 'true' : undefined}
+        tabIndex={mobileOpen ? -1 : undefined}
       >
         <div className="space-y-6 overflow-y-auto">
           {/* Logo Brand Header */}
@@ -70,7 +82,7 @@ export function Sidebar({
                 <PenTool className="w-5 h-5" />
               </div>
               <div>
-                <h1 className="text-xl font-extrabold tracking-tight text-(--text-main)">
+                <h1 className="text-xl font-bold tracking-tight text-(--text-main)">
                   Inkwell
                 </h1>
                 <p className="text-[10px] text-(--text-muted) font-medium">Smart Notes Workspace</p>
@@ -88,17 +100,17 @@ export function Sidebar({
             aria-label="Create New Note (Keyboard shortcut Command N)"
           >
             <Plus className="w-5 h-5" />
-            <span>Create New Note</span>
+            <span>Create Note</span>
           </button>
 
           {/* Primary View Filters */}
-          <nav className="space-y-1" aria-label="Main Views">
+          <nav className="space-y-1 flex flex-col items-center" aria-label="Main Views">
             <button
               onClick={() => {
                 onSelectView('all');
                 onCloseMobile();
               }}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-semibold btn-interactive focus-ring ${
+              className={`w-54 flex items-center justify-between px-4 py-2.5 rounded-xl text-sm font-semibold btn-interactive focus-ring ${
                 activeView === 'all' && activeTag === null
                   ? 'bg-(--primary)/15 text-(--primary) border border-(--primary)/30'
                   : 'text-(--text-muted) hover:text-(--text-main) hover:bg-(--bg-surface-hover)'
@@ -118,7 +130,7 @@ export function Sidebar({
                 onSelectView('archived');
                 onCloseMobile();
               }}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-semibold btn-interactive focus-ring ${
+              className={`w-54 flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-semibold btn-interactive focus-ring ${
                 activeView === 'archived' && activeTag === null
                   ? 'bg-(--primary)/15 text-(--primary) border border-(--primary)/30'
                   : 'text-(--text-muted) hover:text-(--text-main) hover:bg-(--bg-surface-hover)'
@@ -138,7 +150,7 @@ export function Sidebar({
                 onSelectView('drafts');
                 onCloseMobile();
               }}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-semibold btn-interactive focus-ring ${
+              className={`w-54 flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-semibold btn-interactive focus-ring ${
                 activeView === 'drafts' && activeTag === null
                   ? 'bg-(--primary)/15 text-(--primary) border border-(--primary)/30'
                   : 'text-(--text-muted) hover:text-(--text-main) hover:bg-(--bg-surface-hover)'
@@ -226,12 +238,12 @@ export function Sidebar({
                     className="px-2 py-1 text-[11px] font-semibold text-red-400 hover:bg-red-500/10 rounded border border-red-500/30 flex items-center space-x-1 btn-interactive focus-ring"
                   >
                     <LogOut className="w-3 h-3" />
-                    <span>Logout</span>
+                    <span>Sign out</span>
                   </button>
                 </div>
               </div>
             ) : (
-              <div className="space-y-1.5">
+              <div className="space-y-2">
                 <p className="text-xs text-(--text-muted)">Cloud sync disabled (Guest mode)</p>
                 <button
                   onClick={() => onOpenAuth('login')}
@@ -240,9 +252,21 @@ export function Sidebar({
                   <User className="w-3.5 h-3.5" />
                   <span>Sign In / Create Account</span>
                 </button>
+                <button
+                  onClick={onExitGuest}
+                  className="w-full py-1.5 px-3 text-red-400 hover:bg-red-500/10 font-semibold text-xs rounded-lg transition-colors btn-interactive focus-ring border border-red-500/30 flex items-center justify-center space-x-1.5"
+                >
+                  <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Exit Guest Mode</span>
+                </button>
               </div>
             )}
           </div>
+          {logoutError && (
+            <p className="text-xs leading-relaxed text-red-400" role="alert">
+              {logoutError}
+            </p>
+          )}
         </div>
       </aside>
     </>
