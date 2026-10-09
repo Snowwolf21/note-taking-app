@@ -25,8 +25,8 @@ interface SettingsModalProps {
   onClose: () => void;
   colorTheme: string;
   fontTheme: string;
-  onSelectColorTheme: (theme: string) => void;
-  onSelectFontTheme: (font: string) => void;
+  onSelectColorTheme: (theme: string) => void | Promise<void>;
+  onSelectFontTheme: (font: string) => void | Promise<void>;
   isAuthenticated: boolean;
   oauthResult: string | null;
 }
@@ -46,6 +46,7 @@ export function SettingsModal({
   const [socialLoading, setSocialLoading] = useState(false);
   const [socialError, setSocialError] = useState<string | null>(null);
   const [socialNotice, setSocialNotice] = useState<string | null>(null);
+  const [themeError, setThemeError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogFocus(isOpen, dialogRef, onClose);
 
@@ -118,6 +119,24 @@ export function SettingsModal({
     }
   };
 
+  const updateColorTheme = async (theme: string) => {
+    setThemeError(null);
+    try {
+      await onSelectColorTheme(theme);
+    } catch (error) {
+      setThemeError(error instanceof Error ? error.message : 'Could not save the color theme.');
+    }
+  };
+
+  const updateFontTheme = async (font: string) => {
+    setThemeError(null);
+    try {
+      await onSelectFontTheme(font);
+    } catch (error) {
+      setThemeError(error instanceof Error ? error.message : 'Could not save the font preference.');
+    }
+  };
+
   if (!isOpen) return null;
 
   const COLOR_OPTIONS = [
@@ -172,7 +191,7 @@ export function SettingsModal({
               return (
                 <button
                   key={opt.id}
-                  onClick={() => onSelectColorTheme(opt.id)}
+                  onClick={() => { void updateColorTheme(opt.id); }}
                   className={`flex flex-col text-left p-3.5 rounded-xl border btn-interactive focus-ring ${
                     isSelected
                       ? 'border-(--primary) bg-(--primary)/10 ring-1 ring-(--primary)'
@@ -207,7 +226,7 @@ export function SettingsModal({
               return (
                 <button
                   key={opt.id}
-                  onClick={() => onSelectFontTheme(opt.id)}
+                  onClick={() => { void updateFontTheme(opt.id); }}
                   className={`w-full flex items-center justify-between p-3.5 rounded-xl border text-left btn-interactive focus-ring ${
                     isSelected
                       ? 'border-(--primary) bg-(--primary)/10 ring-1 ring-(--primary)'
@@ -226,6 +245,8 @@ export function SettingsModal({
             })}
           </div>
         </div>
+
+        {themeError && <p className="text-xs text-red-400" role="alert">{themeError}</p>}
 
         <section className="space-y-3 pt-2 border-t border-(--border-color)" aria-labelledby="social-settings-title">
           <div className="flex items-center space-x-2">

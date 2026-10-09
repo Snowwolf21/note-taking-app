@@ -1,4 +1,5 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useMemo } from 'react';
+import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAppStore, type NotesView } from '@/store/useAppStore';
 import type { NoteItem } from '@/components/NoteList';
 
@@ -10,16 +11,34 @@ export interface NoteCounts {
   drafts: number;
 }
 
+export interface NotePagination {
+  total: number;
+  limit: number;
+  hasMore: boolean;
+  nextCursor: string | null;
+  page: number | null;
+}
+
+interface FetchNotesResponse {
+  notes: NoteItem[];
+  counts: NoteCounts;
+  pagination: NotePagination;
+}
+
 async function fetchNotes(
   activeView: NotesView,
   activeTag: string | null,
   searchQuery: string,
-): Promise<{ notes: NoteItem[]; counts: NoteCounts }> {
+  cursor?: string | null,
+  limit: number = 50,
+): Promise<FetchNotesResponse> {
   const params = new URLSearchParams();
   if (activeView === 'archived') params.set('archived', 'true');
   if (activeView === 'drafts') params.set('view', 'drafts');
   if (activeTag) params.set('tag', activeTag);
   if (searchQuery) params.set('search', searchQuery);
+  if (cursor) params.set('cursor', cursor);
+  if (limit) params.set('limit', String(limit));
 
   const res = await fetch(`/api/notes?${params.toString()}`);
   const data = await res.json();
@@ -27,8 +46,15 @@ async function fetchNotes(
     throw new Error(data.error || 'Failed to fetch notes');
   }
   return {
-    notes: data.notes as NoteItem[],
-    counts: data.counts as NoteCounts,
+    notes: (data.notes || []) as NoteItem[],
+    counts: (data.counts || { all: 0, archived: 0, drafts: 0 }) as NoteCounts,
+    pagination: (data.pagination || {
+      total: (data.notes || []).length,
+      limit,
+      hasMore: false,
+      nextCursor: null,
+      page: 1,
+    }) as NotePagination,
   };
 }
 
@@ -71,7 +97,13 @@ async function deleteNote(id: string): Promise<void> {
 
 // ─── Hook ─────────────────────────────────────────────────────────────────────
 
-export function useNotes({ enabled = true }: { enabled?: boolean } = {}) {
+export function useNotes({
+  enabled = true,
+  limit = 50,
+}: {
+  enabled?: boolean;
+  limit?: number;
+} = {}) {
   const queryClient = useQueryClient();
 
   const activeView = useAppStore((s) => s.activeView);
@@ -82,17 +114,49 @@ export function useNotes({ enabled = true }: { enabled?: boolean } = {}) {
 
   const queryKey = ['notes', noteOwnerKey, activeView, activeTag, searchQuery] as const;
 
-  // ── Fetch ─────────────────────────────────────────────────────────────────
-  const { data, isLoading, isError, error, refetch } = useQuery({
+  // ── Fetch with Infinite Query ─────────────────────────────────────────────
+  const {
+    data,
+    isLoading,
+    isFetching,
+    isFetchingNextPage,
+    hasNextPage,
+    fetchNextPage,
+    isError,
+    error,
+    refetch,
+  } = useInfiniteQuery({
     queryKey,
-    queryFn: () => fetchNotes(activeView, activeTag, searchQuery),
+    queryFn: ({ pageParam }) =>
+      fetchNotes(activeView, activeTag, searchQuery, pageParam, limit),
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => lastPage?.pagination?.nextCursor ?? undefined,
     enabled,
   });
-  const notes = data?.notes ?? [];
-  const counts = data?.counts ?? { all: 0, archived: 0, drafts: 0 };
 
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['notes'] });
-  const clearCachedNotes = () => queryClient.removeQueries({ queryKey: ['notes'] });
+  const notes = useMemo(
+    () => data?.pages.flatMap((page) => page.notes) ?? [],
+    [data],
+  );
+
+  const counts = data?.pages[0]?.counts ?? { all: 0, archived: 0, drafts: 0 };
+  const pagination = data?.pages[data.pages.length - 1]?.pagination ?? {
+    total: notes.length,
+    limit,
+    hasMore: false,
+    nextCursor: null,
+    page: 1,
+  };
+
+  const invalidate = useCallback(
+    () => queryClient.invalidateQueries({ queryKey: ['notes'] }),
+    [queryClient],
+  );
+  const clearCachedNotes = useCallback(
+    () => queryClient.removeQueries({ queryKey: ['notes'] }),
+    [queryClient],
+  );
+  const retryFetch = useCallback(() => refetch(), [refetch]);
 
   // ── Mutations ─────────────────────────────────────────────────────────────
   const { mutateAsync: saveNoteMutation } = useMutation({
@@ -117,9 +181,14 @@ export function useNotes({ enabled = true }: { enabled?: boolean } = {}) {
   return {
     notes,
     counts,
+    pagination,
     isLoading,
+    isFetching,
+    isFetchingNextPage,
+    hasNextPage: Boolean(hasNextPage),
+    fetchNextPage,
     loadError: isError ? (error instanceof Error ? error.message : 'Failed to fetch notes') : null,
-    retryFetch: () => refetch(),
+    retryFetch,
     saveNote: saveNoteMutation,
     archiveToggle,
     deleteNote: removeNote,

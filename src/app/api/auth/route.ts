@@ -12,6 +12,7 @@ import {
   getCurrentUser,
 } from '@/lib/auth';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
+import { INITIAL_DEMO_NOTES } from '@/lib/demo-notes';
 
 // ─── Zod Schemas ─────────────────────────────────────────────────────────────
 
@@ -102,6 +103,19 @@ export async function POST(req: Request) {
           name: name?.trim() || null,
         },
       });
+
+      // Seed starter notes for the new user account
+      for (const demoNote of INITIAL_DEMO_NOTES) {
+        await db.note.create({
+          data: {
+            userId: user.id,
+            title: demoNote.title,
+            content: demoNote.content,
+            tags: JSON.stringify(demoNote.tags),
+            isArchived: demoNote.isArchived,
+          },
+        });
+      }
 
       const token = await signToken({ userId: user.id, email: user.email });
       await setAuthCookie(token);
@@ -217,9 +231,9 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: parsed.error.issues[0].message }, { status: 400 });
       }
       const { email } = parsed.data;
-
+      const normalizedEmail = email.toLowerCase().trim();
       const user = await db.user.findUnique({
-        where: { email: email.toLowerCase().trim() },
+        where: { email: normalizedEmail },
       });
 
       if (!user) {
@@ -229,12 +243,19 @@ export async function POST(req: Request) {
         });
       }
 
+      // Invalidate any existing active tokens for this user to ensure single-use
+      await db.passwordResetToken.deleteMany({
+        where: { email: normalizedEmail },
+      });
+
       const token = randomInt(100000, 999999).toString(); // Cryptographically secure 6-digit PIN code
-      const expiresAt = new Date(Date.now() + 1000 * 60 * 10); // 10 minutes
+      const expiresAt = new Date(Date.now() + 1000 * 60 * 10); // 10 minutes validity
       const hashedToken = createHash('sha256').update(token).digest('hex');
 
-      // Log plaintext PIN in console for dev testing
-      console.log(`[PASSWORD RESET] Email: ${user.email} | Verification Code: ${token}`);
+      // Only print verification PIN in non-production environments when debug logging is enabled
+      if (process.env.NODE_ENV !== 'production' && process.env.ENABLE_DEV_AUTH_LOGS === 'true') {
+        console.info(`[DEV ONLY] Password reset code for ${normalizedEmail}: ${token}`);
+      }
 
       await db.passwordResetToken.create({
         data: {
@@ -257,12 +278,26 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: parsed.error.issues[0].message }, { status: 400 });
       }
       const { email, code, newPassword } = parsed.data;
+      const normalizedEmail = email.toLowerCase().trim();
+
+      // Per-email verification attempt throttling: max 5 verification attempts per 10 minutes
+      const canAttempt = await checkRateLimit(`reset-attempt:${normalizedEmail}`, {
+        limit: 5,
+        windowMs: 600_000,
+      });
+
+      if (!canAttempt) {
+        return NextResponse.json(
+          { error: 'Too many verification attempts for this email. Please request a new code.' },
+          { status: 429 }
+        );
+      }
 
       const hashedInput = createHash('sha256').update(code.trim()).digest('hex');
 
       const resetRecord = await db.passwordResetToken.findFirst({
         where: {
-          email: email.toLowerCase().trim(),
+          email: normalizedEmail,
           token: hashedInput,
           expiresAt: { gt: new Date() },
         },
@@ -277,11 +312,11 @@ export async function POST(req: Request) {
 
       const newHash = await hashPassword(newPassword);
       await db.user.update({
-        where: { email: email.toLowerCase().trim() },
+        where: { email: normalizedEmail },
         data: { passwordHash: newHash },
       });
 
-      // Cleanup token
+      // Cleanup token immediately after successful reset
       await db.passwordResetToken.delete({ where: { id: resetRecord.id } });
 
       return NextResponse.json({

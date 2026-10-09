@@ -94,14 +94,22 @@ export const useAppStore = create<AppState>((set) => ({
 
   setColorTheme: (theme) => {
     document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('inkwell_color_theme', theme);
     set({ colorTheme: theme });
+    try {
+      localStorage.setItem('inkwell_color_theme', theme);
+    } catch (error) {
+      console.error('Could not persist the color theme preference:', error);
+    }
   },
 
   setFontTheme: (font) => {
     document.documentElement.setAttribute('data-font', font);
-    localStorage.setItem('inkwell_font_theme', font);
     set({ fontTheme: font });
+    try {
+      localStorage.setItem('inkwell_font_theme', font);
+    } catch (error) {
+      console.error('Could not persist the font preference:', error);
+    }
   },
 
   setUser: (user) => set({ user }),

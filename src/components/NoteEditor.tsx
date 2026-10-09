@@ -2,37 +2,20 @@
 
 import React, { forwardRef, useState, useEffect, useLayoutEffect, useRef, useMemo, useImperativeHandle } from 'react';
 import {
-  Save,
-  Tag as TagIcon,
-  X,
-  Plus,
   AlertCircle,
   CheckCircle2,
   Calendar,
-  Eye,
-  Edit3,
   ArrowLeft,
-  Menu,
-  Lock,
-  Share2,
+  Plus,
 } from 'lucide-react';
-import { NoteItem } from './NoteList';
-
-interface SocialDestination {
-  id: string;
-  provider: string;
-  accountType: string;
-  displayName: string;
-  needsReauthorization: boolean;
-}
-
-interface SocialPublishResult {
-  accountId: string;
-  provider: string;
-  displayName: string;
-  status: string;
-  message: string;
-}
+import type { NoteItem } from './NoteList';
+import { MarkdownPreview } from './MarkdownPreview';
+import {
+  EditorHeader,
+  TagManager,
+  type SocialDestination,
+  type SocialPublishResult,
+} from './editor';
 
 interface NoteEditorProps {
   note: NoteItem | null;
@@ -426,178 +409,32 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
   return (
     <div className="flex-1 flex flex-col h-full w-full bg-(--bg-main) overflow-hidden" aria-label="Note Editor View">
       {/* Top Action Bar */}
-      <div className="px-3 py-2.5 bg-(--bg-surface) border-b border-(--border-color) flex items-center justify-between gap-2 shrink-0">
-        {/* Left: Hamburger (mobile/tablet) + Mode Switcher */}
-        <div className="flex items-center space-x-2">
-          {/* Hamburger Menu — opens sidebar on mobile/tablet */}
-          {/* {onOpenMobileSidebar && (
-            <button
-              onClick={onOpenMobileSidebar}
-              className="p-1.5 rounded-lg text-(--text-main) bg-(--bg-card) border border-(--border-color) hover:bg-(--bg-surface-hover) lg:hidden btn-interactive focus-ring shadow-xs flex items-center justify-center shrink-0"
-              aria-label="Open sidebar drawer"
-              title="Open navigation menu"
-            >
-              <Menu className="w-5 h-5 text-(--primary)" />
-            </button>
-          )} */}
-
-          {/* Edit / Preview Mode Switcher */}
-          <div className="flex items-center p-1 bg-(--bg-card) border border-(--border-color) rounded-xl">
-            <button
-              onClick={() => {
-                if (isGuest) {
-                  onOpenAuth?.();
-                  return;
-                }
-                setMode('edit');
-              }}
-              className={`px-2.5 py-1 text-xs font-semibold rounded-lg flex items-center space-x-1 btn-interactive focus-ring ${
-                mode === 'edit' && !isGuest
-                  ? 'bg-(--primary) text-(--primary-contrast) shadow-xs'
-                  : isGuest
-                  ? 'text-(--text-muted) hover:text-(--primary) cursor-pointer'
-                  : 'text-(--text-muted) hover:text-(--text-main)'
-              }`}
-              aria-label={isGuest ? 'Sign in to edit notes' : 'Edit note'}
-              title={isGuest ? 'Sign in to edit notes' : 'Switch to edit mode'}
-            >
-              {isGuest ? <Lock className="w-3.5 h-3.5" /> : <Edit3 className="w-3.5 h-3.5" />}
-              <span className="text-[10px] sm:text-xs">{isGuest ? 'Sign In' : 'Edit'}</span>
-            </button>
-            <button
-              onClick={() => setMode('preview')}
-              aria-label="Preview note"
-              aria-pressed={mode === 'preview'}
-              title="Switch to preview mode"
-              className={`px-2.5 py-1 text-xs font-semibold rounded-lg flex items-center space-x-1 btn-interactive focus-ring ${
-                mode === 'preview'
-                  ? 'bg-(--primary) text-(--primary-contrast) shadow-xs'
-                  : 'text-(--text-muted) hover:text-(--text-main)'
-              }`}
-            >
-              <Eye className="w-3.5 h-3.5" />
-              <span className="text-[10px] sm:text-xs">Preview</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Right: Save Note only — Archive & Delete moved to note cards in NoteList */}
-        <div className="flex items-center gap-2">
-          <div className="relative">
-            <button
-              ref={socialTriggerRef}
-              type="button"
-              onClick={() => setSocialPickerOpen((open) => !open)}
-              disabled={!note || isNewNoteMode || saving || publishingToSocial}
-              className="flex p-1.5 sm:px-3 sm:py-1.5 text-xs font-bold rounded-xl btn-interactive focus-ring border border-(--border-color) bg-(--bg-card) text-(--text-main) hover:border-(--primary) items-center space-x-1.5 disabled:opacity-50"
-              aria-expanded={socialPickerOpen}
-              aria-haspopup="dialog"
-              aria-controls="social-destination-picker"
-            >
-              <Share2 className="w-4 h-4" />
-              <span>{publishingToSocial ? 'Publishing…' : 'Social publish'}</span>
-            </button>
-            {socialPickerOpen && (
-              <div
-                ref={socialPickerRef}
-                id="social-destination-picker"
-                className="fixed z-60 max-h-[70vh] overflow-y-auto p-3 space-y-3 rounded-xl border border-(--border-color) bg-(--bg-surface) shadow-2xl"
-                style={{
-                  width: 'min(20rem, calc(100vw - 1rem))',
-                  left: socialPickerPosition?.left ?? 8,
-                  top: socialPickerPosition?.top ?? 8,
-                  visibility: socialPickerPosition ? 'visible' : 'hidden',
-                }}
-                role="dialog"
-                aria-label="Choose social destinations"
-              >
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs font-bold text-(--text-main)">Publish destinations</span>
-                  <button
-                    type="button"
-                    onClick={toggleAllDestinations}
-                    disabled={!eligibleDestinations.length}
-                    className="text-xs font-semibold text-(--primary) disabled:opacity-50"
-                  >
-                    {allEligibleSelected ? 'Clear all' : 'Select all'}
-                  </button>
-                </div>
-                {socialDestinations.length ? (
-                  <div className="space-y-2">
-                    {socialDestinations.map((destination) => (
-                      <label key={destination.id} className="flex items-start gap-2 text-xs">
-                        <input
-                          type="checkbox"
-                          checked={selectedDestinationIds.includes(destination.id)}
-                          disabled={destination.needsReauthorization}
-                          onChange={() => toggleDestination(destination.id)}
-                          className="mt-0.5 accent-(--primary)"
-                        />
-                        <span className="min-w-0">
-                          <span className="block font-semibold text-(--text-main)">
-                            {destination.displayName}
-                          </span>
-                          <span className="text-(--text-muted)">
-                            {destination.provider} · {destination.accountType.toLowerCase()}
-                            {destination.needsReauthorization ? ' · reconnect in Settings' : ''}
-                          </span>
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-xs text-(--text-muted)">
-                    No connected destinations yet. Connect accounts in Settings.
-                  </p>
-                )}
-                {isDirty && (
-                  <p className="text-xs text-amber-400">Save your edits before publishing the note.</p>
-                )}
-                <button
-                  type="button"
-                  onClick={() => void handlePublishToSocial()}
-                  disabled={
-                    !selectedDestinationIds.length ||
-                    !eligibleDestinations.some((destination) => selectedDestinationIds.includes(destination.id)) ||
-                    isDirty ||
-                    !title.trim() ||
-                    !content.trim() ||
-                    publishingToSocial
-                  }
-                  className="w-full px-3 py-2 rounded-lg text-xs font-bold bg-(--primary) text-(--primary-contrast) disabled:opacity-50"
-                >
-                  {publishingToSocial ? 'Publishing…' : `Publish to ${selectedDestinationIds.length || ''} selected`}
-                </button>
-              </div>
-            )}
-          </div>
-          <button
-            onClick={() => void saveDraft(true, true)}
-            disabled={saving || (!isDirty && !isNewNoteMode && (!note || note.isDraft))}
-            className="flex px-2 py-1.5 sm:px-3 text-xs font-bold rounded-xl btn-interactive focus-ring border border-(--border-color) bg-(--bg-card) text-(--text-main) hover:border-(--primary) items-center space-x-1 disabled:opacity-50"
-            aria-label={saving ? 'Saving draft...' : 'Save as Draft'}
-          >
-            <Save className="w-4 h-4" />
-            <span className="text-[10px] sm:text-xs">{saving ? 'Saving…' : 'Draft'}</span>
-          </button>
-          <button
-            onClick={handleSave}
-            disabled={saving || (!isDirty && !isNewNoteMode && !note?.isDraft)}
-            className={`flex px-2 py-1.5 sm:px-4 text-xs font-bold rounded-xl btn-interactive focus-ring shadow-sm items-center space-x-1 transition-all ${
-              isDirty
-                ? 'bg-(--primary) text-(--primary-contrast) hover:opacity-90'
-                : 'bg-(--bg-card) text-(--text-muted) border border-(--border-color) cursor-not-allowed'
-            } disabled:opacity-50`}
-            title={note?.isDraft ? 'Publish this note' : isDirty ? 'Save changes (Cmd+S)' : 'No changes to save'}
-            aria-label={saving ? 'Saving note...' : note?.isDraft ? 'Publish Note' : isDirty ? 'Save Note' : 'No changes'}
-          >
-            <Save className="w-4 h-4" />
-            <span className="text-[10px] sm:text-xs">
-              {saving ? 'Saving…' : note?.isDraft ? 'Publish' : isDirty ? 'Save' : 'Saved'}
-            </span>
-          </button>
-        </div>
-      </div>
+      <EditorHeader
+        note={note}
+        mode={mode}
+        onSetMode={setMode}
+        isGuest={isGuest}
+        onOpenAuth={onOpenAuth}
+        isNewNoteMode={isNewNoteMode}
+        isDirty={isDirty}
+        saving={saving}
+        title={title}
+        content={content}
+        onSaveDraft={() => void saveDraft(true, true)}
+        onSaveNote={handleSave}
+        socialDestinations={socialDestinations}
+        selectedDestinationIds={selectedDestinationIds}
+        socialPickerOpen={socialPickerOpen}
+        socialPickerPosition={socialPickerPosition}
+        publishingToSocial={publishingToSocial}
+        socialTriggerRef={socialTriggerRef}
+        socialPickerRef={socialPickerRef}
+        onToggleSocialPicker={() => setSocialPickerOpen((open) => !open)}
+        onToggleDestination={toggleDestination}
+        onToggleAllDestinations={toggleAllDestinations}
+        allEligibleSelected={allEligibleSelected}
+        onPublishToSocial={() => void handlePublishToSocial()}
+      />
 
       {/* Validation Toast Feedback */}
       {saveSuccess && (
@@ -670,50 +507,14 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
         </div>
 
         {/* Tag Editor Section */}
-        <div className="space-y-2">
-          <div className="flex items-center space-x-2 text-xs font-bold text-(--text-muted) uppercase tracking-wider">
-            <TagIcon className="w-3.5 h-3.5 text-(--primary)" />
-            <span>Tags</span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 p-2 bg-(--bg-surface) border border-(--border-color) rounded-xl min-h-11">
-            {tags.map((tag) => (
-              <span
-                key={tag}
-                className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-(--primary)/15 border border-(--primary)/30 text-xs font-bold text-(--primary)"
-              >
-                <span>#{tag}</span>
-                <button
-                  onClick={() => handleRemoveTag(tag)}
-                  className="hover:text-red-400 btn-interactive focus-ring rounded"
-                  aria-label={`Remove tag ${tag}`}
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            ))}
-
-            <div className="flex items-center space-x-1 flex-1 min-w-35">
-              <input
-                type="text"
-                placeholder="Add tag (Press Enter)..."
-                value={tagInput}
-                onChange={(e) => setTagInput(e.target.value)}
-                onKeyDown={handleTagInputKeyDown}
-                className="w-full text-xs bg-transparent text-(--text-main) placeholder-(--text-muted) focus:outline-none px-2 py-1"
-              />
-              {tagInput.trim() && (
-                <button
-                  onClick={handleAddTag}
-                  className="p-1 text-(--primary) hover:bg-(--primary)/10 rounded btn-interactive focus-ring"
-                  title="Add tag"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
+        <TagManager
+          tags={tags}
+          tagInput={tagInput}
+          onTagInputChange={setTagInput}
+          onAddTag={handleAddTag}
+          onRemoveTag={handleRemoveTag}
+          onKeyDown={handleTagInputKeyDown}
+        />
 
         {/* Content Section (Edit vs Preview) */}
         <div className="space-y-2">
@@ -751,12 +552,7 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
               )}
             </div>
           ) : (
-            <div
-              className="w-full min-h-90 p-6 bg-(--bg-surface) border border-(--border-color) rounded-2xl text-sm leading-relaxed text-(--text-main) whitespace-pre-wrap"
-              style={{ fontFamily: 'var(--font-family-active)' }}
-            >
-              {content || <span className="text-(--text-muted) italic">No content written yet.</span>}
-            </div>
+            <MarkdownPreview content={content} />
           )}
         </div>
 

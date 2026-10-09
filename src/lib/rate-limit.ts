@@ -41,28 +41,72 @@ redisClient?.on('error', (error) => {
   console.error('Redis rate limiter error:', error);
 });
 
+// In-memory sliding-window bucket store used when REDIS_URL is not configured
+interface MemoryRateLimitBucket {
+  timestamps: number[];
+  lastCleanup: number;
+}
+
+const memoryStore = new Map<string, MemoryRateLimitBucket>();
+let hasLoggedRedisNotice = false;
+
+function checkMemoryRateLimit(key: string, limit: number, windowMs: number): boolean {
+  const now = Date.now();
+  const bucket = memoryStore.get(key) ?? { timestamps: [], lastCleanup: now };
+
+  // Evict timestamps older than the sliding window
+  const validTimestamps = bucket.timestamps.filter((t) => now - t < windowMs);
+
+  if (validTimestamps.length >= limit) {
+    bucket.timestamps = validTimestamps;
+    memoryStore.set(key, bucket);
+    return false;
+  }
+
+  validTimestamps.push(now);
+  bucket.timestamps = validTimestamps;
+  bucket.lastCleanup = now;
+  memoryStore.set(key, bucket);
+
+  // Periodic cleanup if store grows beyond 1,000 entries
+  if (memoryStore.size > 1000) {
+    for (const [entryKey, entryBucket] of memoryStore.entries()) {
+      if (now - entryBucket.lastCleanup > windowMs * 2) {
+        memoryStore.delete(entryKey);
+      }
+    }
+  }
+
+  return true;
+}
+
 async function getRedisClient() {
   if (!redisClient) {
-    throw new Error('REDIS_URL is required to use the Redis rate limiter.');
+    return null;
   }
 
   if (!redisClient.isOpen) {
     if (!redisConnection) {
-      redisConnection = redisClient.connect()
+      redisConnection = redisClient
+        .connect()
         .then(() => undefined)
         .catch((error: unknown) => {
           redisConnection = undefined;
-          throw error;
+          console.warn('Redis rate-limiter connection failed, falling back to memory store:', error);
+          return undefined;
         });
     }
     await redisConnection;
   }
 
-  return redisClient;
+  return redisClient.isOpen ? redisClient : null;
 }
 
 /**
- * Returns true if the request is allowed, false if rate limited.
+ * Checks if a given request key is within the allowable rate limit.
+ * Uses Redis distributed sliding-window if configured, otherwise falls back to in-memory sliding-window.
+ *
+ * @returns true if the request is permitted, false if rate limited.
  */
 export async function checkRateLimit(key: string, opts: RateLimitOptions): Promise<boolean> {
   if (!Number.isSafeInteger(opts.limit) || opts.limit < 1) {
@@ -73,6 +117,16 @@ export async function checkRateLimit(key: string, opts: RateLimitOptions): Promi
   }
 
   const client = await getRedisClient();
+
+  // If Redis is not available, use the robust in-memory sliding-window limiter
+  if (!client) {
+    if (!hasLoggedRedisNotice && process.env.NODE_ENV !== 'production') {
+      console.info('[rate-limit] REDIS_URL not set; using in-memory sliding-window limiter.');
+      hasLoggedRedisNotice = true;
+    }
+    return checkMemoryRateLimit(key, opts.limit, opts.windowMs);
+  }
+
   const redisKey = `rate-limit:${createHash('sha256').update(key).digest('hex')}`;
   const allowed = await client.eval(checkRateLimitScript, {
     keys: [redisKey],

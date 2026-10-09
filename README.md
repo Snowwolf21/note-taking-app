@@ -57,12 +57,12 @@ A full-stack note-taking web application built with **Next.js 15**, **React 19**
 ```
 src/
 ├── app/
-│   ├── page.tsx              # Root layout — orchestrates state, composes panels
+│   ├── page.tsx              # App entry point — composes landing and workspace
 │   ├── globals.css           # CSS custom properties for all themes
 │   └── api/
 │       ├── auth/route.ts     # All auth actions via POST body action field
-│       ├── v1/notes/         # Version 1 note API
-│       ├── v2/notes/         # Version 2 note API
+│       ├── v1/notes/         # Legacy v1 note API handlers
+│       ├── v2/notes/         # v2 adapters over the shared note handlers
 │       ├── integrations/linkedin/ # Existing LinkedIn OAuth callback compatibility
 │       └── social/               # Multi-provider account connections and publishing
 ├── components/
@@ -74,6 +74,9 @@ src/
 │   ├── SettingsModal.tsx     # Theme switcher
 │   ├── ConfirmModal.tsx      # Delete confirmation dialog
 │   └── FloatingSettingsWidget.tsx  # Draggable settings shortcut
+├── features/
+│   ├── auth/                 # Auth/session hooks and shared dialogs
+│   └── notes/                # Note navigation/actions and workspace composition
 ├── hooks/
 │   └── useNotes.ts           # TanStack Query: fetch, create, update, delete, archive
 ├── lib/
@@ -83,6 +86,8 @@ src/
 └── store/
     └── useAppStore.ts        # Zustand global state
 ```
+
+The root route composes the landing page, workspace shell, feature hooks, and shared dialogs. Authentication restoration and idle expiry live under `features/auth`; note navigation and mutations live under `features/notes`. `/api/notes` negotiates the API version and defaults to v2; clients can request v1 with `Accept-Version: 1` or `Accept: application/json; version=1`. Both versioned route trees use the same note ownership, validation, and persistence handlers. V2 adds response metadata only; it does not invent fields that are absent from the database.
 
 ---
 

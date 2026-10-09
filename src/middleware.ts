@@ -47,17 +47,42 @@ async function verifyHmacSignature(body: string, signature: string, secret: stri
 }
 
 function isSameOriginRequest(request: NextRequest): boolean {
-  const originHeader = request.headers.get('origin');
-  if (!originHeader) return false;
-
-  try {
-    const origin = new URL(originHeader);
-    return origin.origin === request.nextUrl.origin &&
-      origin.username === '' &&
-      origin.password === '';
-  } catch {
+  // 1. Check standard Sec-Fetch-Site header if present (modern browser standard)
+  const secFetchSite = request.headers.get('sec-fetch-site');
+  if (secFetchSite === 'same-origin' || secFetchSite === 'none') {
+    return true;
+  }
+  if (secFetchSite === 'cross-site') {
     return false;
   }
+
+  // 2. Check Origin header
+  const originHeader = request.headers.get('origin');
+  if (originHeader) {
+    try {
+      const origin = new URL(originHeader);
+      return (
+        origin.origin === request.nextUrl.origin &&
+        origin.username === '' &&
+        origin.password === ''
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  // 3. Fallback to Referer header if Origin is not attached by the client
+  const refererHeader = request.headers.get('referer');
+  if (refererHeader) {
+    try {
+      const referer = new URL(refererHeader);
+      return referer.origin === request.nextUrl.origin;
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
 }
 
 export async function middleware(request: NextRequest) {
@@ -95,14 +120,14 @@ export async function middleware(request: NextRequest) {
     }
   }
 
-  // 2. Version Negotiation & Internal Path Rewrite (for legacy /api/notes only)
+  // 2. Version negotiation & internal rewrite for the unversioned notes API.
   if (path === '/api/notes' || path.startsWith('/api/notes/')) {
-    let version = 'v1';
+    let version = 'v2';
     const acceptHeader = request.headers.get('accept') || '';
     const acceptVersionHeader = request.headers.get('accept-version');
 
-    if (acceptVersionHeader === '2' || acceptHeader.includes('version=2')) {
-      version = 'v2';
+    if (acceptVersionHeader === '1' || acceptHeader.includes('version=1')) {
+      version = 'v1';
     }
 
     const rewrittenUrl = new URL(request.nextUrl);

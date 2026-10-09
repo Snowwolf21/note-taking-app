@@ -2,8 +2,10 @@ import path from 'node:path';
 import { PrismaClient } from '@prisma/client';
 import { PrismaLibSql } from '@prisma/adapter-libsql';
 
-// Singleton pattern — prevents multiple PrismaClient instances in Next.js dev hot-reload
-const globalForPrisma = global as unknown as { prisma: PrismaClient };
+// Reuse the client during development hot reloads without hiding an uninitialized value.
+const globalForPrisma = globalThis as typeof globalThis & {
+  prisma?: PrismaClient;
+};
 
 function createPrismaClient() {
   const url = process.env.DATABASE_URL || `file:${path.join(process.cwd(), 'prisma', 'dev.db')}`;
@@ -13,10 +15,10 @@ function createPrismaClient() {
     url,
     authToken,
   });
-  return new PrismaClient({ adapter } as any);
+  return new PrismaClient({ adapter });
 }
 
-export const db: PrismaClient = globalForPrisma.prisma ?? createPrismaClient();
+export const db = globalForPrisma.prisma ?? createPrismaClient();
 
 if (process.env.NODE_ENV !== 'production') {
   globalForPrisma.prisma = db;

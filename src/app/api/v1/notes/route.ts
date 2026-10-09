@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server';
+import { cookies } from 'next/headers';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
 import { getNoteOwner, getNoteOwnerWhere } from '@/lib/note-ownership';
+import { INITIAL_DEMO_NOTES } from '@/lib/demo-notes';
 
 // ─── Zod Schemas ─────────────────────────────────────────────────────────────
 
@@ -22,70 +24,6 @@ const CreateNoteSchema = z.object({
 });
 
 
-const INITIAL_DEMO_NOTES = [
-  {
-    title: 'React 19 & Server Components Architecture',
-    content: `React Server Components (RSC) allow components to render on the server and stream to the browser.
-
-### Key Benefits:
-- **Zero Bundle Size**: Server components do not ship JS code to client browsers.
-- **Direct Database Access**: Fetch data right inside async server components.
-- **Automatic Code Splitting**: Client components imported inside server components are split into small lazy chunks.
-
-\`\`\`tsx
-export async function NotesList() {
-  const notes = await db.note.findMany();
-  return <ul role="list">{notes.map(n => <li key={n.id}>{n.title}</li>)}</ul>;
-}
-\`\`\``,
-    tags: ['React', 'Architecture', 'Dev'],
-    isArchived: false,
-  },
-  {
-    title: 'Weekly Sprint & Design System Review',
-    content: `### Agenda Items for Monday Sync:
-1. Review Figma design mockups & typography scale.
-2. Confirm keyboard shortcuts (\`Cmd+N\` for New Note, \`Cmd+S\` for Save).
-3. Test screen reader accessibility for form validation alerts.
-4. Verify database persistence with SQLite & Prisma.
-
-**Action Items:**
-- [x] Create Figma color tokens
-- [x] Implement theme switcher (Light, Dark, Sepia, Slate)
-- [ ] Conduct lighthouse accessibility audit`,
-    tags: ['Work', 'Meeting', 'Design'],
-    isArchived: false,
-  },
-  {
-    title: 'Idea: AI Voice-to-Text Memos',
-    content: `Brainstorming session for voice note integration:
-- Record short 30-second audio clips using the browser MediaRecorder API.
-- Send payload to Gemini API for instant transcription and automatic tag generation.
-- Save summary directly into Inkwell notes workspace!`,
-    tags: ['Ideas', 'Personal', 'AI'],
-    isArchived: false,
-  },
-  {
-    title: 'Frontend Mentor Challenge Checklist',
-    content: `Comprehensive checklist for the note-taking web app challenge:
-
-* [x] Create, read, update, and delete notes
-* [x] Archive notes
-* [x] View all notes & view archived notes
-* [x] View notes with specific tags
-* [x] Search notes by title, tag, and content
-* [x] Select color theme (Light, Dark, Sepia, Slate)
-* [x] Select font theme (Sans-serif, Serif, Monospace)
-* [x] Form validation error states & messages
-* [x] 100% Keyboard navigation & focus rings
-* [x] Responsive layout (Mobile, Tablet, Desktop)
-* [x] Save details to SQLite database
-* [x] User authentication (Register, Login, Password Reset)`,
-    tags: ['Dev', 'A11y', 'Checklist'],
-    isArchived: true,
-  },
-];
-
 export async function GET(req: Request) {
   try {
     const currentUser = await getCurrentUser();
@@ -102,60 +40,105 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: 'Sign in to view drafts' }, { status: 401 });
     }
 
-    // Check count for user/guest session, seed if 0 notes exist
-    const count = await db.note.count({ where: ownerWhere });
-    if (count === 0) {
-      for (const demoNote of INITIAL_DEMO_NOTES) {
-        await db.note.create({
-          data: {
-            ...owner,
-            title: demoNote.title,
-            content: demoNote.content,
-            tags: JSON.stringify(demoNote.tags),
-            isArchived: demoNote.isArchived,
-          },
-        });
+    // 1. One-time seeding for first-time guest sessions (never resurrect after user deletion)
+    const cookieStore = await cookies();
+    const guestSeededCookie = 'inkwell_guest_seeded';
+    if (!currentUser && !cookieStore.has(guestSeededCookie)) {
+      const existingCount = await db.note.count({ where: ownerWhere });
+      if (existingCount === 0) {
+        for (const demoNote of INITIAL_DEMO_NOTES) {
+          await db.note.create({
+            data: {
+              ...owner,
+              title: demoNote.title,
+              content: demoNote.content,
+              tags: JSON.stringify(demoNote.tags),
+              isArchived: demoNote.isArchived,
+            },
+          });
+        }
       }
+      cookieStore.set(guestSeededCookie, '1', {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        path: '/',
+        maxAge: 60 * 60 * 24 * 365,
+      });
     }
 
-    const whereClause = drafts
-      ? { ...ownerWhere, isDraft: true }
-      : { ...ownerWhere, isDraft: false, isArchived: archived };
-    const [allCount, archivedCount, draftsCount] = await Promise.all([
+    // 2. Build database-level where clause for status, tags, and search query
+    const whereClause: Record<string, unknown> = {
+      ...ownerWhere,
+      isDraft: drafts,
+      ...(drafts ? {} : { isArchived: archived }),
+    };
+
+    if (tag && tag.trim()) {
+      whereClause.tags = { contains: tag.trim() };
+    }
+
+    if (search && search.trim()) {
+      const q = search.trim();
+      whereClause.OR = [
+        { title: { contains: q } },
+        { content: { contains: q } },
+        { tags: { contains: q } },
+      ];
+    }
+
+    // 3. Pagination parameters (cursor-based with offset fallback)
+    const rawLimit = searchParams.get('limit');
+    const limit = rawLimit ? Math.min(Math.max(parseInt(rawLimit, 10) || 50, 1), 100) : 50;
+    const cursor = searchParams.get('cursor');
+    const pageParam = searchParams.get('page');
+    const page = pageParam ? Math.max(parseInt(pageParam, 10) || 1, 1) : null;
+
+    let validCursor: string | undefined = undefined;
+    if (cursor) {
+      const cursorRecord = await db.note.findUnique({ where: { id: cursor }, select: { id: true } });
+      if (cursorRecord) validCursor = cursor;
+    }
+
+    const isOffsetMode = !validCursor && Boolean(page && page > 1);
+    const skip = isOffsetMode ? (page! - 1) * limit : (validCursor ? 1 : 0);
+
+    // 4. Count aggregations and paginated notes fetch
+    const [allCount, archivedCount, draftsCount, totalCount, rawNotes] = await Promise.all([
       db.note.count({ where: { ...ownerWhere, isDraft: false, isArchived: false } }),
       db.note.count({ where: { ...ownerWhere, isDraft: false, isArchived: true } }),
       db.note.count({ where: { ...ownerWhere, isDraft: true } }),
+      db.note.count({ where: whereClause }),
+      db.note.findMany({
+        where: whereClause,
+        orderBy: [
+          { updatedAt: 'desc' },
+          { id: 'desc' },
+        ],
+        take: limit + 1,
+        skip,
+        ...(validCursor ? { cursor: { id: validCursor } } : {}),
+      }),
     ]);
 
-    let notes = await db.note.findMany({
-      where: whereClause,
-      orderBy: { updatedAt: 'desc' },
-    });
+    const hasMore = rawNotes.length > limit;
+    const items = hasMore ? rawNotes.slice(0, limit) : rawNotes;
+    const nextCursor = hasMore && items.length > 0 ? items[items.length - 1].id : null;
 
-    let formattedNotes = (notes as any[]).map((n) => ({
+    const formattedNotes = items.map((n) => ({
       ...n,
       tags: typeof n.tags === 'string' ? JSON.parse(n.tags || '[]') : n.tags,
     }));
 
-    if (tag) {
-      const targetTag = tag.toLowerCase().trim();
-      formattedNotes = formattedNotes.filter((n) =>
-        Array.isArray(n.tags) && n.tags.some((t: string) => t.toLowerCase() === targetTag)
-      );
-    }
-
-    if (search && search.trim() !== '') {
-      const q = search.toLowerCase().trim();
-      formattedNotes = formattedNotes.filter(
-        (n) =>
-          n.title.toLowerCase().includes(q) ||
-          n.content.toLowerCase().includes(q) ||
-          (Array.isArray(n.tags) && n.tags.some((t: string) => t.toLowerCase().includes(q)))
-      );
-    }
-
     return NextResponse.json({
       notes: formattedNotes,
+      pagination: {
+        total: totalCount,
+        limit,
+        hasMore,
+        nextCursor,
+        page: page || (validCursor ? null : 1),
+      },
       counts: { all: allCount, archived: archivedCount, drafts: draftsCount },
     });
   } catch (error) {

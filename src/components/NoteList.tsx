@@ -33,6 +33,9 @@ interface NoteListProps {
   isNewNoteMode?: boolean;
   onArchiveNote: (id: string, currentArchived: boolean) => void;
   onDeleteNote: (id: string) => void;
+  hasNextPage?: boolean;
+  isFetchingNextPage?: boolean;
+  onLoadMore?: () => void;
 }
 
 export function NoteList({
@@ -53,6 +56,9 @@ export function NoteList({
   isNewNoteMode = false,
   onArchiveNote,
   onDeleteNote,
+  hasNextPage = false,
+  isFetchingNextPage = false,
+  onLoadMore,
 }: NoteListProps) {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -349,6 +355,26 @@ export function NoteList({
               </div>
             );
           })
+        )}
+
+        {hasNextPage && (
+          <div className="p-4 text-center">
+            <button
+              onClick={onLoadMore}
+              disabled={isFetchingNextPage}
+              className="px-4 py-2.5 text-xs font-semibold rounded-xl border border-(--border-color) bg-(--bg-surface) text-(--text-main) hover:bg-(--border-color)/30 focus-ring transition-colors flex items-center justify-center gap-2 mx-auto disabled:opacity-50"
+              aria-label="Load more notes"
+            >
+              {isFetchingNextPage ? (
+                <>
+                  <LoaderCircle className="w-3.5 h-3.5 animate-spin text-(--primary)" />
+                  <span>Loading more notes...</span>
+                </>
+              ) : (
+                <span>Load more notes</span>
+              )}
+            </button>
+          </div>
         )}
       </div>
 
