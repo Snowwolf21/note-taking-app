@@ -71,7 +71,7 @@ async function deleteNote(id: string): Promise<void> {
 
 // ─── Hook ─────────────────────────────────────────────────────────────────────
 
-export function useNotes() {
+export function useNotes({ enabled = true }: { enabled?: boolean } = {}) {
   const queryClient = useQueryClient();
 
   const activeView = useAppStore((s) => s.activeView);
@@ -86,6 +86,7 @@ export function useNotes() {
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey,
     queryFn: () => fetchNotes(activeView, activeTag, searchQuery),
+    enabled,
   });
   const notes = data?.notes ?? [];
   const counts = data?.counts ?? { all: 0, archived: 0, drafts: 0 };

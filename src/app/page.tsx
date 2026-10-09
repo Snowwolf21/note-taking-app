@@ -55,12 +55,12 @@ export default function Home() {
   const setNoteToDeleteId = useAppStore((s) => s.setNoteToDeleteId);
   const noteEditorRef = useRef<NoteEditorHandle>(null);
   const [socialOAuthResult, setSocialOAuthResult] = useState<string | null>(null);
-  const [authCheckComplete, setAuthCheckComplete] = useState(false);
   const [hasEnteredWorkspace, setHasEnteredWorkspace] = useState(false);
   const [sessionExpired, setSessionExpired] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [oauthError, setOauthError] = useState<string | null>(null);
   const sessionChannelRef = useRef<BroadcastChannel | null>(null);
+  const isWorkspaceVisible = Boolean(user) || hasEnteredWorkspace;
 
   // Server state & mutations via TanStack Query
   const {
@@ -73,7 +73,7 @@ export default function Home() {
     archiveToggle,
     deleteNote,
     clearCachedNotes,
-  } = useNotes();
+  } = useNotes({ enabled: isWorkspaceVisible });
   const clearCachedNotesRef = useRef(clearCachedNotes);
   clearCachedNotesRef.current = clearCachedNotes;
 
@@ -99,8 +99,6 @@ export default function Home() {
         }
       } catch {
         setUser(null);
-      } finally {
-        setAuthCheckComplete(true);
       }
     };
     checkAuth();
@@ -474,22 +472,13 @@ export default function Home() {
   const selectedNote = useMemo(() => {
     return notes.find((n) => n.id === selectedNoteId) || null;
   }, [notes, selectedNoteId]);
-  const isWorkspaceVisible = Boolean(user) || hasEnteredWorkspace;
-
   return (
     <div
       className={`${isWorkspaceVisible ? 'flex h-dvh overflow-hidden' : 'min-h-dvh'} relative w-full bg-(--bg-main) text-(--text-main) transition-colors duration-150`}
       data-theme={colorTheme}
       data-font={fontTheme}
     >
-      {!authCheckComplete ? (
-        <div className="flex min-h-dvh w-full items-center justify-center" role="status" aria-label="Loading Inkwell">
-          <div className="flex items-center gap-3 text-(--text-muted)">
-            <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-(--primary)" />
-            <span className="text-sm font-semibold tracking-wide">Opening Inkwell…</span>
-          </div>
-        </div>
-      ) : !isWorkspaceVisible ? (
+      {!isWorkspaceVisible ? (
         <LandingPage
           onExplore={() => setHasEnteredWorkspace(true)}
           onSignIn={() => openAuthModal('login')}

@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { Inter, Lora, Fira_Code } from 'next/font/google';
+import Script from 'next/script';
 import { Providers } from './providers';
 
 // @ts-ignore -- Next.js handles global CSS imports at build time.
@@ -36,7 +37,25 @@ export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={`${inter.variable} ${lora.variable} ${firaCode.variable}`}>
+    <html lang="en" className={`${inter.variable} ${lora.variable} ${firaCode.variable}`} suppressHydrationWarning>
+      <head>
+        <Script id="theme-preference" strategy="beforeInteractive">
+          {`(() => {
+            try {
+              const colorTheme = localStorage.getItem('inkwell_color_theme');
+              if (['dark', 'light', 'sepia', 'slate'].includes(colorTheme)) {
+                document.documentElement.dataset.theme = colorTheme;
+              }
+              const fontTheme = localStorage.getItem('inkwell_font_theme');
+              if (['sans', 'serif', 'mono'].includes(fontTheme)) {
+                document.documentElement.dataset.font = fontTheme;
+              }
+            } catch (error) {
+              console.error('Unable to restore theme preferences:', error);
+            }
+          })();`}
+        </Script>
+      </head>
       <body
         className="antialiased min-h-screen bg-(--bg-main) text-(--text-main) transition-colors duration-200"
         style={{ fontFamily: 'var(--font-family-active)' }}

@@ -20,7 +20,7 @@ export function SessionExpiredModal({ isOpen, onSignIn }: SessionExpiredModalPro
   return (
     <div
       ref={dialogRef}
-      className="motion-fade-in fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+      className="motion-fade-in fixed inset-0 z-70 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="session-expired-title"
