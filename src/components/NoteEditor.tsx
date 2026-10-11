@@ -15,9 +15,11 @@ import { MarkdownPreview } from './MarkdownPreview';
 import {
   EditorHeader,
   TagManager,
+  MarkdownToolbar,
   type SocialDestination,
   type SocialPublishResult,
 } from './editor';
+import { applyMarkdownAction } from '@/lib/markdown-tools';
 import {
   saveDraftBackup,
   getDraftBackup,
@@ -84,9 +86,29 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
   const [recoveredBackup, setRecoveredBackup] = useState<LocalDraftBackup | null>(null);
 
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const contentInputRef = useRef<HTMLTextAreaElement>(null);
   const socialTriggerRef = useRef<HTMLButtonElement>(null);
   const socialPickerRef = useRef<HTMLDivElement>(null);
   const loadedNoteIdRef = useRef<string | null>(null);
+
+  const handleContentKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!contentInputRef.current) return;
+    if (e.metaKey || e.ctrlKey) {
+      if (e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        const updated = applyMarkdownAction(contentInputRef.current, 'bold');
+        setContent(updated);
+      } else if (e.key.toLowerCase() === 'i') {
+        e.preventDefault();
+        const updated = applyMarkdownAction(contentInputRef.current, 'italic');
+        setContent(updated);
+      } else if (e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        const updated = applyMarkdownAction(contentInputRef.current, 'link');
+        setContent(updated);
+      }
+    }
+  };
 
   useLayoutEffect(() => {
     if (!socialPickerOpen) {
@@ -373,14 +395,12 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
   };
 
   const handleSave = async () => {
-    if (isGuest) {
-      onOpenAuth?.();
-      return;
-    }
     if (!validateForm()) {
-      const saved = await saveDraft(false, true);
-      if (saved) {
-        setSaveSuccess('Saved as a draft. Complete the required fields before publishing.');
+      if (!isGuest) {
+        const saved = await saveDraft(false, true);
+        if (saved) {
+          setSaveSuccess('Saved as a draft. Complete the required fields before publishing.');
+        }
       }
       return;
     }
@@ -634,8 +654,18 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
           </div>
 
           {mode === 'edit' ? (
-            <div>
+            <div className={`border rounded-2xl overflow-hidden transition-colors bg-(--bg-surface) ${
+              contentError ? 'border-red-500 ring-1 ring-red-500/30' : 'border-(--border-color) focus-within:border-(--primary)'
+            }`}>
+              <MarkdownToolbar
+                textareaRef={contentInputRef}
+                onContentChange={(newText) => {
+                  setContent(newText);
+                  if (contentError) setContentError(null);
+                }}
+              />
               <textarea
+                ref={contentInputRef}
                 id="note-content-input"
                 placeholder="Type your notes here... Line breaks and Markdown text are preserved."
                 value={content}
@@ -643,15 +673,14 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
                   setContent(e.target.value);
                   if (contentError) setContentError(null);
                 }}
+                onKeyDown={handleContentKeyDown}
                 aria-invalid={contentError ? 'true' : 'false'}
                 aria-describedby={contentError ? 'content-error-msg' : undefined}
-                className={`w-full min-h-64 md:min-h-96 p-4 bg-(--bg-surface) border rounded-2xl text-sm leading-relaxed text-(--text-main) placeholder-(--text-muted)/50 focus-ring resize-y ${
-                  contentError ? 'border-red-500' : 'border-(--border-color)'
-                }`}
+                className="w-full min-h-64 md:min-h-96 p-4 bg-transparent border-0 text-sm leading-relaxed text-(--text-main) placeholder-(--text-muted)/50 focus:outline-none resize-y"
                 style={{ fontFamily: 'var(--font-family-active)' }}
               />
               {contentError && (
-                <p id="content-error-msg" className="text-xs font-medium text-red-500 flex items-center space-x-1 pt-1">
+                <p id="content-error-msg" className="text-xs font-medium text-red-500 flex items-center space-x-1 p-3 pt-0">
                   <AlertCircle className="w-3.5 h-3.5" />
                   <span>{contentError}</span>
                 </p>

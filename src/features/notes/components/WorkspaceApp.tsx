@@ -11,6 +11,8 @@ import { useNoteActions } from '@/features/notes/hooks/useNoteActions';
 import { useNoteNavigation } from '@/features/notes/hooks/useNoteNavigation';
 import { useAppStore, type NotesView } from '@/store/useAppStore';
 import { useNotes } from '@/hooks/useNotes';
+import { migrateGuestNotesToAccount } from '@/lib/guest-notes';
+import { toast } from '@/store/useToastStore';
 
 interface WorkspaceAppProps {
   initialView?: NotesView;
@@ -242,11 +244,16 @@ function WorkspaceAppContent({
         onSelectColorTheme={handleSelectColorTheme}
         onSelectFontTheme={handleSelectFontTheme}
         onCloseAuth={closeAuthModal}
-        onAuthSuccess={(authenticatedUser) => {
+        onAuthSuccess={async (authenticatedUser) => {
           setUser(authenticatedUser);
           setSessionExpired(false);
           setSessionExpiredFromAuth(false);
           setOauthError(null);
+          const migrated = await migrateGuestNotesToAccount();
+          if (migrated > 0) {
+            toast.success(`Imported ${migrated} guest note${migrated > 1 ? 's' : ''} to your account!`);
+            clearCachedNotes();
+          }
         }}
         onOpenForgotPassword={openForgotPassword}
         onCloseForgotPassword={closeForgotPassword}

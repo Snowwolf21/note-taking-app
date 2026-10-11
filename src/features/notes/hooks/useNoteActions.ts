@@ -3,6 +3,8 @@
 import { useCallback, useState } from 'react';
 import { useAppStore, type AuthUser } from '@/store/useAppStore';
 import type { NoteItem } from '@/components/NoteList';
+import { saveGuestSavedNote } from '@/lib/guest-notes';
+import { toast } from '@/store/useToastStore';
 
 interface NotePayload {
   id?: string;
@@ -47,7 +49,18 @@ export function useNoteActions({
 
   const handleSaveNote = useCallback(async (noteData: NotePayload & { isDraft: false }) => {
     if (!user) {
-      openAuthModal('login');
+      saveGuestSavedNote({
+        id: noteData.id,
+        title: noteData.title,
+        content: noteData.content,
+        tags: noteData.tags,
+        isArchived: noteData.isArchived,
+      });
+      toast.success('Saved locally! Create a free account to sync across devices.');
+      setActiveView(noteData.isArchived ? 'archived' : 'all');
+      setActiveTag(null);
+      setSearchQuery('');
+      setIsNewNoteMode(false);
       return;
     }
     await saveNote(noteData);
@@ -55,7 +68,7 @@ export function useNoteActions({
     setActiveTag(null);
     setSearchQuery('');
     setIsNewNoteMode(false);
-  }, [openAuthModal, saveNote, setActiveTag, setActiveView, setIsNewNoteMode, setSearchQuery, user]);
+  }, [saveNote, setActiveTag, setActiveView, setIsNewNoteMode, setSearchQuery, user]);
 
   const handleSaveDraft = useCallback(async (noteData: NotePayload & { isArchived: false; isDraft: true }) => {
     if (!user) {

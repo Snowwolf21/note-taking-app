@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import { useAppStore } from '@/store/useAppStore';
+import { migrateGuestNotesToAccount } from '@/lib/guest-notes';
+import { toast } from '@/store/useToastStore';
 
 const OAUTH_ERROR_MESSAGES: Record<string, string> = {
   access_denied: 'Sign-in was cancelled. You can try again whenever you’re ready.',
@@ -41,6 +43,12 @@ export function useAuthLifecycle(onOAuthWorkspaceEntry: () => void) {
           if (data.user.colorTheme) setColorTheme(data.user.colorTheme);
           if (data.user.fontTheme) setFontTheme(data.user.fontTheme);
           setUser(data.user);
+
+          void migrateGuestNotesToAccount().then((migrated) => {
+            if (migrated > 0) {
+              toast.success(`Imported ${migrated} offline note${migrated > 1 ? 's' : ''} to your account!`);
+            }
+          });
         } else {
           setUser(null);
           if (data.sessionExpired) setSessionExpired(true);

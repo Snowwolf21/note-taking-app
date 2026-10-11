@@ -1,18 +1,24 @@
 'use client';
 
-import React from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Save,
   Eye,
   Edit3,
   Lock,
   Share2,
+  Download,
+  FileText,
+  Copy,
+  ChevronDown,
 } from 'lucide-react';
 import type { NoteItem } from '../NoteList';
 import {
   SocialPublishPopover,
   type SocialDestination,
 } from './SocialPublishPopover';
+import { calculateReadingMetrics, downloadNoteFile } from '@/lib/markdown-tools';
+import { toast } from '@/store/useToastStore';
 
 interface EditorHeaderProps {
   note: NoteItem | null;
@@ -68,6 +74,31 @@ export function EditorHeader({
   allEligibleSelected,
   onPublishToSocial,
 }: EditorHeaderProps) {
+  const [exportOpen, setExportOpen] = useState(false);
+  const exportRef = useRef<HTMLDivElement>(null);
+  const metrics = calculateReadingMetrics(content);
+
+  useEffect(() => {
+    if (!exportOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (exportRef.current && !exportRef.current.contains(e.target as Node)) {
+        setExportOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => document.removeEventListener('mousedown', handlePointerDown);
+  }, [exportOpen]);
+
+  const handleCopyText = async () => {
+    setExportOpen(false);
+    try {
+      await navigator.clipboard.writeText(content);
+      toast.success('Note content copied to clipboard');
+    } catch {
+      toast.error('Could not copy to clipboard');
+    }
+  };
+
   return (
     <div className="px-3 py-2.5 bg-(--bg-surface) border-b border-(--border-color) flex items-center justify-between gap-2 shrink-0">
       {/* Left: Mode Switcher */}
@@ -109,8 +140,77 @@ export function EditorHeader({
         </div>
       </div>
 
+      {/* Center: Reading Metrics */}
+      <div className="hidden md:flex items-center space-x-2 text-[11px] text-(--text-muted) select-none">
+        <span>{metrics.words} words</span>
+        <span>·</span>
+        <span>{metrics.characters} chars</span>
+        <span>·</span>
+        <span>{metrics.readingTimeMinutes} min read</span>
+      </div>
+
       {/* Right: Actions */}
       <div className="flex items-center gap-2">
+        {/* Note Export Dropdown */}
+        <div className="relative" ref={exportRef}>
+          <button
+            type="button"
+            onClick={() => setExportOpen((open) => !open)}
+            disabled={!content.trim()}
+            className="flex p-1.5 sm:px-2.5 sm:py-1.5 text-xs font-bold rounded-xl btn-interactive focus-ring border border-(--border-color) bg-(--bg-card) text-(--text-main) hover:border-(--primary) items-center space-x-1 disabled:opacity-50"
+            aria-expanded={exportOpen}
+            aria-haspopup="menu"
+            title="Export or download note"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Export</span>
+            <ChevronDown className="w-3 h-3 text-(--text-muted)" />
+          </button>
+
+          {exportOpen && (
+            <div
+              role="menu"
+              className="absolute right-0 top-full mt-1.5 w-48 bg-(--bg-card) border border-(--border-color) rounded-xl shadow-xl z-50 p-1.5 space-y-0.5 animate-in fade-in zoom-in-95 text-xs"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setExportOpen(false);
+                  downloadNoteFile(title, content, 'markdown');
+                  toast.success('Downloaded as Markdown (.md)');
+                }}
+                className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-(--bg-surface-hover) text-(--text-main) flex items-center space-x-2 transition-colors cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                <span>Markdown (.md)</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setExportOpen(false);
+                  downloadNoteFile(title, content, 'text');
+                  toast.success('Downloaded as Plain Text (.txt)');
+                }}
+                className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-(--bg-surface-hover) text-(--text-main) flex items-center space-x-2 transition-colors cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span>Plain Text (.txt)</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={handleCopyText}
+                className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-(--bg-surface-hover) text-(--text-main) flex items-center space-x-2 transition-colors border-t border-(--border-color)/50 mt-1 pt-1 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span>Copy to Clipboard</span>
+              </button>
+            </div>
+          )}
+        </div>
+
         {/* Social Publishing Popover Trigger */}
         <div className="relative">
           <button
