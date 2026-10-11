@@ -7,7 +7,9 @@ import {
   Calendar,
   ArrowLeft,
   Plus,
+  RotateCcw,
 } from 'lucide-react';
+
 import type { NoteItem } from './NoteList';
 import { MarkdownPreview } from './MarkdownPreview';
 import {
@@ -16,6 +18,14 @@ import {
   type SocialDestination,
   type SocialPublishResult,
 } from './editor';
+import {
+  saveDraftBackup,
+  getDraftBackup,
+  clearDraftBackup,
+  isBackupNewer,
+  type LocalDraftBackup,
+} from '@/lib/draft-storage';
+import { toast } from '@/store/useToastStore';
 
 interface NoteEditorProps {
   note: NoteItem | null;
@@ -71,6 +81,7 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
   const [socialResults, setSocialResults] = useState<SocialPublishResult[]>([]);
   const [socialError, setSocialError] = useState<string | null>(null);
   const [draftId, setDraftId] = useState<string>();
+  const [recoveredBackup, setRecoveredBackup] = useState<LocalDraftBackup | null>(null);
 
   const titleInputRef = useRef<HTMLInputElement>(null);
   const socialTriggerRef = useRef<HTMLButtonElement>(null);
@@ -146,21 +157,38 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
   useEffect(() => {
     if (!note) {
       loadedNoteIdRef.current = null;
+      setRecoveredBackup(null);
       return;
     }
     if (loadedNoteIdRef.current === note.id) return;
 
     loadedNoteIdRef.current = note.id;
-    setTitle(note.title || '');
-    setContent(note.content || '');
-    setTags(Array.isArray(note.tags) ? note.tags : []);
+    const initialTitle = note.title || '';
+    const initialContent = note.content || '';
+    const initialTags = Array.isArray(note.tags) ? note.tags : [];
+
+    setTitle(initialTitle);
+    setContent(initialContent);
+    setTags(initialTags);
     setIsArchived(note.isArchived || false);
     setDraftId(note.id);
     setTitleError(null);
     setContentError(null);
     setSaveSuccess(null);
     setSaveError(null);
-  }, [note?.id]);
+
+    // Check for offline backup newer than remote note
+    const backup = getDraftBackup(note.id);
+    if (backup && isBackupNewer(backup, note.updatedAt)) {
+      if (backup.content !== initialContent || backup.title !== initialTitle) {
+        setRecoveredBackup(backup);
+      } else {
+        setRecoveredBackup(null);
+      }
+    } else {
+      setRecoveredBackup(null);
+    }
+  }, [note?.id, note?.title, note?.content, note?.tags, note?.isArchived, note?.updatedAt]);
 
   useEffect(() => {
     if (isNewNoteMode) {
@@ -173,6 +201,13 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
       setContentError(null);
       setSaveSuccess(null);
       setSaveError(null);
+
+      const backup = getDraftBackup('new_note');
+      if (backup && (backup.title.trim() || backup.content.trim())) {
+        setRecoveredBackup(backup);
+      } else {
+        setRecoveredBackup(null);
+      }
     }
   }, [isNewNoteMode]);
 
@@ -239,6 +274,49 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
     setTags(tags.filter((t) => t !== tagToRemove));
   };
 
+  // Memoized character and word count calculations
+  const { charCount, wordCount } = useMemo(() => {
+    const trimmed = content.trim();
+    return {
+      charCount: content.length,
+      wordCount: trimmed ? trimmed.split(/\s+/).length : 0,
+    };
+  }, [content]);
+
+  // Dirty tracking: Save is only enabled when content differs from the saved note
+  const isDirty = useMemo(() => {
+    if (isNewNoteMode) return Boolean(title || content || tags.length);
+    if (!note) return false;
+    const tagsChanged = JSON.stringify(tags) !== JSON.stringify(Array.isArray(note.tags) ? note.tags : []);
+    return title !== (note.title || '') || content !== (note.content || '') || tagsChanged;
+  }, [isNewNoteMode, note, title, content, tags]);
+
+  // Auto-backup to localStorage on keystroke (debounced 300ms)
+  useEffect(() => {
+    if (!isDirty) return;
+    const key = note?.id ?? (isNewNoteMode ? 'new_note' : null);
+    const timer = setTimeout(() => {
+      saveDraftBackup(key, { title, content, tags });
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [title, content, tags, isDirty, note?.id, isNewNoteMode]);
+
+  const handleRestoreBackup = () => {
+    if (!recoveredBackup) return;
+    setTitle(recoveredBackup.title);
+    setContent(recoveredBackup.content);
+    setTags(recoveredBackup.tags);
+    setRecoveredBackup(null);
+    toast.info('Restored unsaved local backup');
+  };
+
+  const handleDiscardBackup = () => {
+    const key = note?.id ?? (isNewNoteMode ? 'new_note' : null);
+    clearDraftBackup(key);
+    setRecoveredBackup(null);
+    toast.info('Discarded local backup');
+  };
+
   const validateForm = () => {
     let isValid = true;
     if (!title.trim()) {
@@ -277,11 +355,17 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
         isDraft: true,
       });
       setDraftId(savedDraft.id);
+      clearDraftBackup(note?.id ?? draftId ?? (isNewNoteMode ? 'new_note' : null));
+      setRecoveredBackup(null);
       if (openDraft) onDraftSaved(savedDraft);
-      if (showSuccess) setSaveSuccess('Draft saved successfully.');
+      if (showSuccess) {
+        setSaveSuccess('Draft saved successfully.');
+        toast.success('Draft saved successfully.');
+      }
       return true;
     } catch {
-      setSaveError('Draft could not be saved. Your changes are still here; try again.');
+      setSaveError('Draft could not be saved to cloud. Changes are safely stored in local backup.');
+      toast.error('Cloud save failed — changes saved to offline backup');
       return false;
     } finally {
       setSaving(false);
@@ -313,10 +397,14 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
         isArchived,
         isDraft: false,
       });
+      clearDraftBackup(note?.id ?? draftId ?? (isNewNoteMode ? 'new_note' : null));
+      setRecoveredBackup(null);
       setSaveSuccess('Note published successfully.');
+      toast.success('Note published successfully.');
       setTimeout(() => setSaveSuccess(null), 3000);
     } catch {
-      setSaveError('Note could not be saved. Your changes are still here; try again.');
+      setSaveError('Note could not be saved. Your changes are saved in local backup; try again.');
+      toast.error('Network drop — note preserved in local backup');
     } finally {
       setSaving(false);
     }
@@ -350,23 +438,6 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
     setSelectedDestinationIds(allEligibleSelected ? [] : eligibleDestinations.map((destination) => destination.id));
     setSocialResults([]);
   };
-
-  // Memoized character and word count calculations
-  const { charCount, wordCount } = useMemo(() => {
-    const trimmed = content.trim();
-    return {
-      charCount: content.length,
-      wordCount: trimmed ? trimmed.split(/\s+/).length : 0,
-    };
-  }, [content]);
-
-  // Dirty tracking: Save is only enabled when content differs from the saved note
-  const isDirty = useMemo(() => {
-    if (isNewNoteMode) return Boolean(title || content || tags.length);
-    if (!note) return false;
-    const tagsChanged = JSON.stringify(tags) !== JSON.stringify(Array.isArray(note.tags) ? note.tags : []);
-    return title !== (note.title || '') || content !== (note.content || '') || tagsChanged;
-  }, [isNewNoteMode, note, title, content, tags]);
 
   useImperativeHandle(ref, () => ({
     saveDraftIfDirty: () => {
@@ -435,6 +506,41 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
         allEligibleSelected={allEligibleSelected}
         onPublishToSocial={() => void handlePublishToSocial()}
       />
+
+      {/* Offline Draft Recovery Banner */}
+      {recoveredBackup && (
+        <div
+          role="alert"
+          className="motion-fade-in mx-6 mt-4 p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2 shadow-sm"
+        >
+          <div className="flex items-center space-x-2 min-w-0">
+            <RotateCcw className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>
+              Unsaved offline changes found from{' '}
+              <strong className="text-amber-300 font-semibold">
+                {new Date(recoveredBackup.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              </strong>
+              .
+            </span>
+          </div>
+          <div className="flex items-center space-x-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleRestoreBackup}
+              className="px-2.5 py-1 bg-amber-500 text-slate-950 font-bold rounded-lg hover:bg-amber-400 transition-colors cursor-pointer text-[11px]"
+            >
+              Restore
+            </button>
+            <button
+              type="button"
+              onClick={handleDiscardBackup}
+              className="px-2 py-1 text-amber-300/70 hover:text-amber-200 transition-colors cursor-pointer text-[11px]"
+            >
+              Discard
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Validation Toast Feedback */}
       {saveSuccess && (

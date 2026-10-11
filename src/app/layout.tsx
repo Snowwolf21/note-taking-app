@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { Inter, Lora, Fira_Code } from 'next/font/google';
 import Script from 'next/script';
 import { Providers } from './providers';
+import { ToastContainer } from '@/components/ui/ToastContainer';
 
 // @ts-ignore -- Next.js handles global CSS imports at build time.
 import './globals.css';
@@ -60,7 +61,10 @@ export default function RootLayout({
         className="antialiased min-h-screen bg-(--bg-main) text-(--text-main) transition-colors duration-200"
         style={{ fontFamily: 'var(--font-family-active)' }}
       >
-        <Providers>{children}</Providers>
+        <Providers>
+          {children}
+          <ToastContainer />
+        </Providers>
       </body>
     </html>
   );

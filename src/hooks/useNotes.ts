@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react';
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAppStore, type NotesView } from '@/store/useAppStore';
 import type { NoteItem } from '@/components/NoteList';
+import { toast } from '@/store/useToastStore';
 
 // ─── API helpers ─────────────────────────────────────────────────────────────
 
@@ -30,7 +31,7 @@ async function fetchNotes(
   activeTag: string | null,
   searchQuery: string,
   cursor?: string | null,
-  limit: number = 50,
+  limit: number = 20,
 ): Promise<FetchNotesResponse> {
   const params = new URLSearchParams();
   if (activeView === 'archived') params.set('archived', 'true');
@@ -158,9 +159,44 @@ export function useNotes({
   );
   const retryFetch = useCallback(() => refetch(), [refetch]);
 
-  // ── Mutations ─────────────────────────────────────────────────────────────
+  // ── Mutations with Optimistic Updates ───────────────────────────────────────
   const { mutateAsync: saveNoteMutation } = useMutation({
     mutationFn: persistNote,
+    onMutate: async (payload) => {
+      if (!payload.id) return {};
+      await queryClient.cancelQueries({ queryKey: ['notes'] });
+      const previousData = queryClient.getQueryData(queryKey);
+
+      queryClient.setQueriesData({ queryKey: ['notes'] }, (old: any) => {
+        if (!old?.pages) return old;
+        return {
+          ...old,
+          pages: old.pages.map((page: any) => ({
+            ...page,
+            notes: page.notes.map((n: NoteItem) =>
+              n.id === payload.id
+                ? {
+                    ...n,
+                    title: payload.title,
+                    content: payload.content,
+                    tags: payload.tags,
+                    isArchived: payload.isArchived,
+                    isDraft: payload.isDraft,
+                    updatedAt: new Date().toISOString(),
+                  }
+                : n
+            ),
+          })),
+        };
+      });
+
+      return { previousData };
+    },
+    onError: (_err, _vars, context) => {
+      if (context?.previousData) {
+        queryClient.setQueryData(queryKey, context.previousData);
+      }
+    },
     onSuccess: (savedNote) => {
       if (!savedNote.isDraft) setSelectedNoteId(savedNote.id);
       invalidate();
@@ -170,12 +206,64 @@ export function useNotes({
   const { mutateAsync: archiveToggle } = useMutation({
     mutationFn: ({ id, isArchived }: { id: string; isArchived: boolean }) =>
       archiveNote(id, isArchived),
-    onSuccess: invalidate,
+    onMutate: async ({ id, isArchived }) => {
+      await queryClient.cancelQueries({ queryKey: ['notes'] });
+      const previousData = queryClient.getQueryData(queryKey);
+
+      queryClient.setQueriesData({ queryKey: ['notes'] }, (old: any) => {
+        if (!old?.pages) return old;
+        return {
+          ...old,
+          pages: old.pages.map((page: any) => ({
+            ...page,
+            notes: page.notes.map((n: NoteItem) =>
+              n.id === id ? { ...n, isArchived } : n
+            ),
+          })),
+        };
+      });
+
+      return { previousData };
+    },
+    onError: (_err, _vars, context) => {
+      if (context?.previousData) {
+        queryClient.setQueryData(queryKey, context.previousData);
+      }
+      toast.error('Could not update archive status');
+    },
+    onSettled: invalidate,
   });
 
   const { mutateAsync: removeNote } = useMutation({
     mutationFn: deleteNote,
-    onSuccess: invalidate,
+    onMutate: async (id: string) => {
+      await queryClient.cancelQueries({ queryKey: ['notes'] });
+      const previousData = queryClient.getQueryData(queryKey);
+
+      queryClient.setQueriesData({ queryKey: ['notes'] }, (old: any) => {
+        if (!old?.pages) return old;
+        return {
+          ...old,
+          pages: old.pages.map((page: any) => ({
+            ...page,
+            notes: page.notes.filter((n: NoteItem) => n.id !== id),
+            counts: {
+              ...page.counts,
+              all: Math.max(0, (page.counts?.all ?? 1) - 1),
+            },
+          })),
+        };
+      });
+
+      return { previousData };
+    },
+    onError: (_err, _vars, context) => {
+      if (context?.previousData) {
+        queryClient.setQueryData(queryKey, context.previousData);
+      }
+      toast.error('Could not delete note');
+    },
+    onSettled: invalidate,
   });
 
   return {

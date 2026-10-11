@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic';
 import { Plus } from 'lucide-react';
 import { NoteList, type NoteItem } from '@/components/NoteList';
 import { NoteEditor, type NoteEditorHandle } from '@/components/NoteEditor';
+import { EditorErrorBoundary } from '@/components/editor/EditorErrorBoundary';
 import { Sidebar } from '@/components/Sidebar';
 import type { AuthUser, NotesView } from '@/store/useAppStore';
 import type { NoteCounts } from '@/hooks/useNotes';
@@ -152,21 +153,23 @@ export function WorkspaceShell({
           selectedNoteId !== null || isNewNoteMode ? 'flex' : 'hidden md:flex'
         }`}
       >
-        <NoteEditor
-          ref={noteEditorRef}
-          note={selectedNote}
-          onSaveNote={onSaveNote}
-          onSaveDraft={onSaveDraft}
-          onDraftSaved={onDraftSaved}
-          onArchiveToggle={onArchiveToggle}
-          onDeleteNote={onDeleteRequest}
-          onPublishToSocial={onPublishToSocial}
-          onBackMobile={onBackMobile}
-          onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
-          isNewNoteMode={isNewNoteMode}
-          isGuest={!user}
-          onOpenAuth={() => onOpenAuth('login')}
-        />
+        <EditorErrorBoundary fallbackRawContent={selectedNote?.content || ''}>
+          <NoteEditor
+            ref={noteEditorRef}
+            note={selectedNote}
+            onSaveNote={onSaveNote}
+            onSaveDraft={onSaveDraft}
+            onDraftSaved={onDraftSaved}
+            onArchiveToggle={onArchiveToggle}
+            onDeleteNote={onDeleteRequest}
+            onPublishToSocial={onPublishToSocial}
+            onBackMobile={onBackMobile}
+            onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+            isNewNoteMode={isNewNoteMode}
+            isGuest={!user}
+            onOpenAuth={() => onOpenAuth('login')}
+          />
+        </EditorErrorBoundary>
       </div>
 
       {!(selectedNoteId !== null || isNewNoteMode || mobileSidebarOpen) && (
