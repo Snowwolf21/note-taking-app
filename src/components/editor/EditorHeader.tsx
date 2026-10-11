@@ -11,6 +11,8 @@ import {
   FileText,
   Copy,
   ChevronDown,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import type { NoteItem } from '../NoteList';
 import {
@@ -19,6 +21,7 @@ import {
 } from './SocialPublishPopover';
 import { calculateReadingMetrics, downloadNoteFile } from '@/lib/markdown-tools';
 import { toast } from '@/store/useToastStore';
+import { useAppStore } from '@/store/useAppStore';
 
 interface EditorHeaderProps {
   note: NoteItem | null;
@@ -77,6 +80,27 @@ export function EditorHeader({
   const [exportOpen, setExportOpen] = useState(false);
   const exportRef = useRef<HTMLDivElement>(null);
   const metrics = calculateReadingMetrics(content);
+
+  const isZenMode = useAppStore((state) => state.isZenMode);
+  const toggleZenMode = useAppStore((state) => state.toggleZenMode);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        toggleZenMode();
+        toast.info(isZenMode ? 'Exited Zen Mode' : 'Entered Zen Mode');
+      } else if (e.key === 'Escape' && isZenMode) {
+        if (!exportOpen && !socialPickerOpen) {
+          e.preventDefault();
+          toggleZenMode();
+          toast.info('Exited Zen Mode');
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [toggleZenMode, isZenMode, exportOpen, socialPickerOpen]);
 
   useEffect(() => {
     if (!exportOpen) return;
@@ -151,6 +175,26 @@ export function EditorHeader({
 
       {/* Right: Actions */}
       <div className="flex items-center gap-2">
+        {/* Zen Mode Toggle */}
+        <button
+          type="button"
+          onClick={() => {
+            toggleZenMode();
+            toast.info(isZenMode ? 'Exited Zen Mode' : 'Entered Zen Mode (distraction-free)');
+          }}
+          className={`flex p-1.5 sm:px-2.5 sm:py-1.5 text-xs font-bold rounded-xl btn-interactive focus-ring border transition-colors items-center space-x-1 ${
+            isZenMode
+              ? 'bg-(--primary)/15 text-(--primary) border-(--primary)/40'
+              : 'border-(--border-color) bg-(--bg-card) text-(--text-muted) hover:text-(--text-main) hover:border-(--primary)'
+          }`}
+          aria-label={isZenMode ? 'Exit Zen Mode (Esc)' : 'Enter Zen Mode (Cmd+Shift+F)'}
+          aria-pressed={isZenMode}
+          title={isZenMode ? 'Exit Zen Mode (Esc or Cmd+Shift+F)' : 'Distraction-free Zen Mode (Cmd+Shift+F)'}
+        >
+          {isZenMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+          <span className="hidden sm:inline">{isZenMode ? 'Exit Zen' : 'Zen'}</span>
+        </button>
+
         {/* Note Export Dropdown */}
         <div className="relative" ref={exportRef}>
           <button

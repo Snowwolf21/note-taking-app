@@ -309,11 +309,13 @@ export function SettingsModal({
         {/* Keyboard navigation quick tips */}
         <div className="p-3 bg-(--bg-surface-hover) rounded-lg text-xs text-(--text-muted) space-y-1">
           <span className="font-semibold block text-(--text-main)">Keyboard Shortcuts:</span>
-          <div className="grid grid-cols-2 gap-1 pt-1">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
             <div><kbd className="px-1.5 py-0.5 bg-(--bg-main) rounded border border-(--border-color) font-mono">Cmd+N</kbd> New Note</div>
             <div><kbd className="px-1.5 py-0.5 bg-(--bg-main) rounded border border-(--border-color) font-mono">Cmd+S</kbd> Save Note</div>
+            <div><kbd className="px-1.5 py-0.5 bg-(--bg-main) rounded border border-(--border-color) font-mono">Cmd+Shift+F</kbd> Zen Mode</div>
             <div><kbd className="px-1.5 py-0.5 bg-(--bg-main) rounded border border-(--border-color) font-mono">/</kbd> Focus Search</div>
-            <div><kbd className="px-1.5 py-0.5 bg-(--bg-main) rounded border border-(--border-color) font-mono">Esc</kbd> Close Dialog</div>
+            <div><kbd className="px-1.5 py-0.5 bg-(--bg-main) rounded border border-(--border-color) font-mono">↑ / ↓</kbd> Move Selection</div>
+            <div><kbd className="px-1.5 py-0.5 bg-(--bg-main) rounded border border-(--border-color) font-mono">Esc</kbd> Close / Exit</div>
           </div>
         </div>
 

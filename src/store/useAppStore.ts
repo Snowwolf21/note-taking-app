@@ -37,6 +37,7 @@ interface AppState {
   authModal: { isOpen: boolean; view: AuthModalView };
   isForgotPasswordOpen: boolean;
   noteToDeleteId: string | null;
+  isZenMode: boolean;
 
   // ── Actions ───────────────────────────────────────────────────────────────
   setActiveView: (view: NotesView) => void;
@@ -45,6 +46,8 @@ interface AppState {
   setSelectedNoteId: (id: string | null) => void;
   setIsNewNoteMode: (v: boolean) => void;
   setMobileSidebarOpen: (v: boolean) => void;
+  toggleZenMode: () => void;
+  setZenMode: (v: boolean) => void;
 
   setColorTheme: (theme: string) => void;
   setFontTheme: (font: string) => void;
@@ -83,6 +86,7 @@ export const useAppStore = create<AppState>((set) => ({
   authModal: { isOpen: false, view: 'login' },
   isForgotPasswordOpen: false,
   noteToDeleteId: null,
+  isZenMode: false,
 
   // ── Actions ───────────────────────────────────────────────────────────────
   setActiveView: (view) => set({ activeView: view }),
@@ -91,6 +95,8 @@ export const useAppStore = create<AppState>((set) => ({
   setSelectedNoteId: (id) => set({ selectedNoteId: id }),
   setIsNewNoteMode: (v) => set({ isNewNoteMode: v }),
   setMobileSidebarOpen: (v) => set({ mobileSidebarOpen: v }),
+  toggleZenMode: () => set((state) => ({ isZenMode: !state.isZenMode })),
+  setZenMode: (v) => set({ isZenMode: v }),
 
   setColorTheme: (theme) => {
     document.documentElement.setAttribute('data-theme', theme);

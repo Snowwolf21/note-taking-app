@@ -28,6 +28,7 @@ import {
   type LocalDraftBackup,
 } from '@/lib/draft-storage';
 import { toast } from '@/store/useToastStore';
+import { useAppStore } from '@/store/useAppStore';
 
 interface NoteEditorProps {
   note: NoteItem | null;
@@ -266,11 +267,24 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
   }, [isNewNoteMode]);
 
   // Save Keyboard Shortcut (Cmd+S / Ctrl+S)
+  const isZenMode = useAppStore((state) => state.isZenMode);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         handleSave();
+      } else if (e.key === 'Escape' && !isZenMode) {
+        if (window.innerWidth < 768) {
+          e.preventDefault();
+          onBackMobile();
+        } else if (note?.id) {
+          const activeItem = document.getElementById(`note-item-${note.id}`);
+          if (activeItem) {
+            e.preventDefault();
+            activeItem.focus();
+          }
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);

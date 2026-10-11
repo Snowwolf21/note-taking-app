@@ -96,19 +96,44 @@ export function NoteList({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Keyboard Arrow Key Navigation (Up/Down) within note list
+  const scrollNoteIntoView = (noteId: string) => {
+    requestAnimationFrame(() => {
+      const el = document.getElementById(`note-item-${noteId}`);
+      if (el) {
+        el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        el.focus();
+      }
+    });
+  };
+
+  // Keyboard Arrow Key & Vim Navigation (Up/Down / j/k) within note list
   const handleListKeyDown = (e: React.KeyboardEvent) => {
     if (notes.length === 0) return;
     const currentIndex = notes.findIndex((n) => n.id === selectedNoteId);
 
-    if (e.key === 'ArrowDown') {
+    if (e.key === 'ArrowDown' || e.key === 'j') {
       e.preventDefault();
-      const nextIndex = (currentIndex + 1) % notes.length;
-      onSelectNote(notes[nextIndex].id);
-    } else if (e.key === 'ArrowUp') {
+      const nextIndex = currentIndex === -1 ? 0 : (currentIndex + 1) % notes.length;
+      const targetNote = notes[nextIndex];
+      if (targetNote) {
+        onSelectNote(targetNote.id);
+        scrollNoteIntoView(targetNote.id);
+      }
+    } else if (e.key === 'ArrowUp' || e.key === 'k') {
       e.preventDefault();
-      const prevIndex = (currentIndex - 1 + notes.length) % notes.length;
-      onSelectNote(notes[prevIndex].id);
+      const prevIndex = currentIndex <= 0 ? notes.length - 1 : currentIndex - 1;
+      const targetNote = notes[prevIndex];
+      if (targetNote) {
+        onSelectNote(targetNote.id);
+        scrollNoteIntoView(targetNote.id);
+      }
+    } else if (e.key === 'Enter') {
+      if (selectedNoteId) {
+        scrollNoteIntoView(selectedNoteId);
+      } else if (notes[0]) {
+        onSelectNote(notes[0].id);
+        scrollNoteIntoView(notes[0].id);
+      }
     }
   };
 
@@ -163,6 +188,27 @@ export function NoteList({
             placeholder="Search notes... (/)"
             value={localSearch}
             onChange={(e) => setLocalSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                if (notes.length > 0) {
+                  const targetId = selectedNoteId || notes[0].id;
+                  onSelectNote(targetId);
+                  scrollNoteIntoView(targetId);
+                }
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                if (localSearch) {
+                  setLocalSearch('');
+                  onSearchChange('');
+                } else {
+                  searchInputRef.current?.blur();
+                  if (selectedNoteId) {
+                    scrollNoteIntoView(selectedNoteId);
+                  }
+                }
+              }
+            }}
             className="w-full pl-9 pr-8 py-2 text-sm bg-(--bg-card) border border-(--border-color) rounded-xl text-(--text-main) placeholder-(--text-muted) focus-ring"
             aria-label="Search notes by title, tag, or content"
           />
@@ -281,9 +327,11 @@ export function NoteList({
               >
                 {/* Clickable note body */}
                 <button
+                  id={`note-item-${note.id}`}
                   onClick={() => onSelectNote(note.id)}
                   className="w-full text-left p-3.5 space-y-2 focus-ring rounded-xl pr-16"
                   aria-current={isSelected ? 'true' : undefined}
+                  aria-selected={isSelected}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <h3 className={`text-sm text-(--text-main) line-clamp-1 ${ isSelected ? 'font-bold' : 'font-semibold' }`}>

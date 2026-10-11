@@ -6,7 +6,7 @@ import { NoteList, type NoteItem } from '@/components/NoteList';
 import { NoteEditor, type NoteEditorHandle } from '@/components/NoteEditor';
 import { EditorErrorBoundary } from '@/components/editor/EditorErrorBoundary';
 import { Sidebar } from '@/components/Sidebar';
-import type { AuthUser, NotesView } from '@/store/useAppStore';
+import { useAppStore, type AuthUser, type NotesView } from '@/store/useAppStore';
 import type { NoteCounts } from '@/hooks/useNotes';
 
 const FloatingSettingsWidget = dynamic(
@@ -105,52 +105,58 @@ export function WorkspaceShell({
   onDeleteRequest,
   logoutError,
 }: WorkspaceShellProps) {
+  const isZenMode = useAppStore((state) => state.isZenMode);
+
   return (
     <>
-      <Sidebar
-        activeView={activeView}
-        onSelectView={onSelectView}
-        tags={uniqueTags}
-        activeTag={activeTag}
-        onSelectTag={onSelectTag}
-        onNewNote={onNewNote}
-        onOpenSettings={onOpenSettings}
-        user={user}
-        onOpenAuth={onOpenAuth}
-        onLogout={onLogout}
-        logoutError={logoutError}
-        onExitGuest={onExitGuest}
-        noteCounts={counts}
-        mobileOpen={mobileSidebarOpen}
-        onCloseMobile={() => setMobileSidebarOpen(false)}
-      />
+      {!isZenMode && (
+        <Sidebar
+          activeView={activeView}
+          onSelectView={onSelectView}
+          tags={uniqueTags}
+          activeTag={activeTag}
+          onSelectTag={onSelectTag}
+          onNewNote={onNewNote}
+          onOpenSettings={onOpenSettings}
+          user={user}
+          onOpenAuth={onOpenAuth}
+          onLogout={onLogout}
+          logoutError={logoutError}
+          onExitGuest={onExitGuest}
+          noteCounts={counts}
+          mobileOpen={mobileSidebarOpen}
+          onCloseMobile={() => setMobileSidebarOpen(false)}
+        />
+      )}
 
-      <NoteList
-        notes={notes}
-        isLoading={notesLoading}
-        loadError={notesError}
-        onRetryLoad={() => { void retryFetch(); }}
-        selectedNoteId={selectedNoteId}
-        onSelectNote={onSelectNote}
-        searchQuery={searchQuery}
-        onSearchChange={onSearchChange}
-        activeTag={activeTag}
-        onSelectTag={onSelectTag}
-        onClearTag={() => { void onSelectTag(null); }}
-        activeView={activeView}
-        onNewNote={onNewNote}
-        onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
-        isNewNoteMode={isNewNoteMode}
-        onArchiveNote={onArchiveToggle}
-        onDeleteNote={onDeleteRequest}
-        hasNextPage={hasNextPage}
-        isFetchingNextPage={isFetchingNextPage}
-        onLoadMore={onLoadMore}
-      />
+      {!isZenMode && (
+        <NoteList
+          notes={notes}
+          isLoading={notesLoading}
+          loadError={notesError}
+          onRetryLoad={() => { void retryFetch(); }}
+          selectedNoteId={selectedNoteId}
+          onSelectNote={onSelectNote}
+          searchQuery={searchQuery}
+          onSearchChange={onSearchChange}
+          activeTag={activeTag}
+          onSelectTag={onSelectTag}
+          onClearTag={() => { void onSelectTag(null); }}
+          activeView={activeView}
+          onNewNote={onNewNote}
+          onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+          isNewNoteMode={isNewNoteMode}
+          onArchiveNote={onArchiveToggle}
+          onDeleteNote={onDeleteRequest}
+          hasNextPage={hasNextPage}
+          isFetchingNextPage={isFetchingNextPage}
+          onLoadMore={onLoadMore}
+        />
+      )}
 
       <div
         className={`motion-fade-up flex min-w-0 flex-1 flex-col overflow-hidden ${
-          selectedNoteId !== null || isNewNoteMode ? 'flex' : 'hidden md:flex'
+          isZenMode || selectedNoteId !== null || isNewNoteMode ? 'flex' : 'hidden md:flex'
         }`}
       >
         <EditorErrorBoundary fallbackRawContent={selectedNote?.content || ''}>
@@ -172,7 +178,7 @@ export function WorkspaceShell({
         </EditorErrorBoundary>
       </div>
 
-      {!(selectedNoteId !== null || isNewNoteMode || mobileSidebarOpen) && (
+      {!isZenMode && !(selectedNoteId !== null || isNewNoteMode || mobileSidebarOpen) && (
         <button
           type="button"
           onClick={onNewNote}
@@ -185,10 +191,12 @@ export function WorkspaceShell({
         </button>
       )}
 
-      <FloatingSettingsWidget
-        onOpenSettings={onOpenSettings}
-        isCovered={isSettingsOpen || authModalOpen || forgotPasswordOpen || Boolean(noteToDeleteId)}
-      />
+      {!isZenMode && (
+        <FloatingSettingsWidget
+          onOpenSettings={onOpenSettings}
+          isCovered={isSettingsOpen || authModalOpen || forgotPasswordOpen || Boolean(noteToDeleteId)}
+        />
+      )}
     </>
   );
 }
