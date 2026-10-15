@@ -10,9 +10,15 @@ import {
   setAuthCookie,
   revokeCurrentAuthSession,
   getCurrentUser,
+  getCurrentSessionId,
+  revokeAllUserSessions,
+  revokeOtherUserSessions,
 } from '@/lib/auth';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
 import { INITIAL_DEMO_NOTES } from '@/lib/demo-notes';
+import { sendPasswordResetEmail } from '@/lib/email';
+import { logger } from '@/lib/logger';
+import { createErrorResponse } from '@/lib/api-response';
 
 // ─── Zod Schemas ─────────────────────────────────────────────────────────────
 
@@ -59,6 +65,9 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  const requestId = req.headers.get('x-request-id') || undefined;
+  const log = logger.child({ module: 'api/auth', requestId });
+
   try {
     const body = await req.json();
     const { action } = body;
@@ -69,9 +78,11 @@ export async function POST(req: Request) {
       const ip = getClientIp(req);
       const allowed = await checkRateLimit(`${ip}:${action}`, { limit: 10, windowMs: 60_000 });
       if (!allowed) {
-        return NextResponse.json(
-          { error: 'Too many requests. Please wait a moment and try again.' },
-          { status: 429 }
+        log.warn('Auth rate limit triggered', { action });
+        return createErrorResponse(
+          'Too many requests. Please wait a moment and try again.',
+          429,
+          requestId
         );
       }
     }
@@ -104,17 +115,33 @@ export async function POST(req: Request) {
         },
       });
 
-      // Seed starter notes for the new user account
-      for (const demoNote of INITIAL_DEMO_NOTES) {
-        await db.note.create({
-          data: {
-            userId: user.id,
-            title: demoNote.title,
-            content: demoNote.content,
-            tags: JSON.stringify(demoNote.tags),
-            isArchived: demoNote.isArchived,
-          },
-        });
+      // Migrate any guest notes to the newly created account, or seed demo notes if none exist
+      const guestId = (await cookies()).get('guest_token')?.value;
+      let hasMigratedNotes = false;
+      if (guestId) {
+        const guestNotesCount = await db.note.count({ where: { guestId, userId: null } });
+        if (guestNotesCount > 0) {
+          await db.note.updateMany({
+            where: { guestId, userId: null },
+            data: { userId: user.id, guestId: null },
+          });
+          hasMigratedNotes = true;
+        }
+      }
+
+      if (!hasMigratedNotes) {
+        // Seed starter notes for the new user account without prior guest notes
+        for (const demoNote of INITIAL_DEMO_NOTES) {
+          await db.note.create({
+            data: {
+              userId: user.id,
+              title: demoNote.title,
+              content: demoNote.content,
+              tags: JSON.stringify(demoNote.tags),
+              isArchived: demoNote.isArchived,
+            },
+          });
+        }
       }
 
       const token = await signToken({ userId: user.id, email: user.email });
@@ -158,6 +185,15 @@ export async function POST(req: Request) {
           { error: 'Invalid email or password.' },
           { status: 401 }
         );
+      }
+
+      // Migrate any notes created in this guest session to the authenticated user account
+      const guestId = (await cookies()).get('guest_token')?.value;
+      if (guestId) {
+        await db.note.updateMany({
+          where: { guestId, userId: null },
+          data: { userId: user.id, guestId: null },
+        });
       }
 
       const token = await signToken({ userId: user.id, email: user.email });
@@ -221,6 +257,10 @@ export async function POST(req: Request) {
         data: { passwordHash: newHash },
       });
 
+      // Invalidate all other active sessions for this user except the current one
+      const currentSessionId = await getCurrentSessionId();
+      await revokeOtherUserSessions(user.id, currentSessionId || undefined);
+
       return NextResponse.json({ message: 'Password updated successfully!' });
     }
 
@@ -252,11 +292,6 @@ export async function POST(req: Request) {
       const expiresAt = new Date(Date.now() + 1000 * 60 * 10); // 10 minutes validity
       const hashedToken = createHash('sha256').update(token).digest('hex');
 
-      // Only print verification PIN in non-production environments when debug logging is enabled
-      if (process.env.NODE_ENV !== 'production' && process.env.ENABLE_DEV_AUTH_LOGS === 'true') {
-        console.info(`[DEV ONLY] Password reset code for ${normalizedEmail}: ${token}`);
-      }
-
       await db.passwordResetToken.create({
         data: {
           email: user.email,
@@ -265,6 +300,14 @@ export async function POST(req: Request) {
           userId: user.id,
         },
       });
+
+      const sendResult = await sendPasswordResetEmail(user.email, token);
+      if (!sendResult.success && process.env.NODE_ENV === 'production') {
+        return NextResponse.json(
+          { error: sendResult.error || 'Could not send reset email. Please try again later.' },
+          { status: 503 }
+        );
+      }
 
       return NextResponse.json({
         message: 'If an account exists with this email, a reset code has been sent.',
@@ -311,13 +354,16 @@ export async function POST(req: Request) {
       }
 
       const newHash = await hashPassword(newPassword);
-      await db.user.update({
+      const updatedUser = await db.user.update({
         where: { email: normalizedEmail },
         data: { passwordHash: newHash },
       });
 
       // Cleanup token immediately after successful reset
       await db.passwordResetToken.delete({ where: { id: resetRecord.id } });
+
+      // Invalidate all existing sessions across all devices
+      await revokeAllUserSessions(updatedUser.id);
 
       return NextResponse.json({
         message: 'Password reset successfully! You can now log in.',
@@ -343,9 +389,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: true, colorTheme, fontTheme });
     }
 
-    return NextResponse.json({ error: 'Invalid action' }, { status: 400 });
+    return createErrorResponse('Invalid action', 400, requestId);
   } catch (error) {
-    console.error('Auth API Error:', error);
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+    log.error('Auth API Error', error);
+    return createErrorResponse('Internal server error', 500, requestId);
   }
 }

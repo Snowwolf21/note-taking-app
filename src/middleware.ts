@@ -1,15 +1,10 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
-// We run this middleware only on note endpoints
+// We run this middleware on all API endpoints for correlation and security
 export const config = {
   matcher: [
-    '/api/notes',
-    '/api/notes/:path*',
-    '/api/v1/notes',
-    '/api/v1/notes/:path*',
-    '/api/v2/notes',
-    '/api/v2/notes/:path*',
+    '/api/:path*',
   ],
 };
 
@@ -47,22 +42,15 @@ async function verifyHmacSignature(body: string, signature: string, secret: stri
 }
 
 function isSameOriginRequest(request: NextRequest): boolean {
-  // 1. Check standard Sec-Fetch-Site header if present (modern browser standard)
-  const secFetchSite = request.headers.get('sec-fetch-site');
-  if (secFetchSite === 'same-origin' || secFetchSite === 'none') {
-    return true;
-  }
-  if (secFetchSite === 'cross-site') {
-    return false;
-  }
+  const expectedOrigin = request.nextUrl.origin;
 
-  // 2. Check Origin header
+  // 1. Check Origin header (standard for all mutating fetch/XHR requests)
   const originHeader = request.headers.get('origin');
   if (originHeader) {
     try {
       const origin = new URL(originHeader);
       return (
-        origin.origin === request.nextUrl.origin &&
+        origin.origin === expectedOrigin &&
         origin.username === '' &&
         origin.password === ''
       );
@@ -71,15 +59,21 @@ function isSameOriginRequest(request: NextRequest): boolean {
     }
   }
 
-  // 3. Fallback to Referer header if Origin is not attached by the client
+  // 2. Fallback to Referer header
   const refererHeader = request.headers.get('referer');
   if (refererHeader) {
     try {
       const referer = new URL(refererHeader);
-      return referer.origin === request.nextUrl.origin;
+      return referer.origin === expectedOrigin;
     } catch {
       return false;
     }
+  }
+
+  // 3. Sec-Fetch-Site header must be explicitly 'same-origin'
+  const secFetchSite = request.headers.get('sec-fetch-site');
+  if (secFetchSite === 'same-origin') {
+    return true;
   }
 
   return false;
@@ -88,26 +82,47 @@ function isSameOriginRequest(request: NextRequest): boolean {
 export async function middleware(request: NextRequest) {
   const secret = process.env.API_SIGNING_SECRET;
   const path = request.nextUrl.pathname;
-  
-  // 1. Signature Validation (Mutating requests only: POST, PUT, PATCH, DELETE)
+  const requestId = request.headers.get('x-request-id') || crypto.randomUUID();
+
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set('x-request-id', requestId);
+
+  const isNoteRoute =
+    path === '/api/notes' ||
+    path.startsWith('/api/notes/') ||
+    path.startsWith('/api/v1/notes') ||
+    path.startsWith('/api/v2/notes');
+
+  // 1. Signature Validation (Mutating requests on note endpoints only)
   const method = request.method;
   const mutatingMethods = ['POST', 'PUT', 'PATCH', 'DELETE'];
-  
-  if (mutatingMethods.includes(method)) {
+
+  if (isNoteRoute && mutatingMethods.includes(method)) {
     const hasSessionCookie = request.cookies.has('auth_token') || request.cookies.has('guest_token');
-    
-    if (hasSessionCookie && !isSameOriginRequest(request)) {
-      return NextResponse.json({ error: 'Cross-origin request rejected' }, { status: 403 });
+    const isBrowserSameOrigin = isSameOriginRequest(request);
+
+    // If an Origin or Referer is present from a foreign origin, reject outright
+    const origin = request.headers.get('origin');
+    const secFetchSite = request.headers.get('sec-fetch-site');
+    if (secFetchSite === 'cross-site' || (origin && !isBrowserSameOrigin)) {
+      const res = NextResponse.json({ error: 'Cross-origin request rejected' }, { status: 403 });
+      res.headers.set('x-request-id', requestId);
+      return res;
     }
 
-    // Same-origin browser sessions bypass HMAC; other clients must sign the request.
-    if (!hasSessionCookie) {
+    // Only genuine same-origin browser sessions bypass HMAC; other clients must sign the request.
+    const bypassHmac = hasSessionCookie && isBrowserSameOrigin;
+    if (!bypassHmac) {
       const signature = request.headers.get('x-signature');
       if (!signature) {
-        return NextResponse.json({ error: 'Missing x-signature header' }, { status: 401 });
+        const res = NextResponse.json({ error: 'Missing x-signature header' }, { status: 401 });
+        res.headers.set('x-request-id', requestId);
+        return res;
       }
       if (!secret) {
-        return NextResponse.json({ error: 'Server signing key is not configured' }, { status: 500 });
+        const res = NextResponse.json({ error: 'Server signing key is not configured' }, { status: 500 });
+        res.headers.set('x-request-id', requestId);
+        return res;
       }
 
       // Read body text by cloning the request stream (keeps stream open for downstream handlers)
@@ -115,7 +130,9 @@ export async function middleware(request: NextRequest) {
       const isValid = await verifyHmacSignature(bodyText, signature, secret);
 
       if (!isValid) {
-        return NextResponse.json({ error: 'Invalid request signature' }, { status: 401 });
+        const res = NextResponse.json({ error: 'Invalid request signature' }, { status: 401 });
+        res.headers.set('x-request-id', requestId);
+        return res;
       }
     }
   }
@@ -133,7 +150,13 @@ export async function middleware(request: NextRequest) {
     const rewrittenUrl = new URL(request.nextUrl);
     rewrittenUrl.pathname = path.replace('/api/notes', `/api/${version}/notes`);
 
-    const response = NextResponse.rewrite(rewrittenUrl);
+    const response = NextResponse.rewrite(rewrittenUrl, {
+      request: {
+        headers: requestHeaders,
+      },
+    });
+
+    response.headers.set('x-request-id', requestId);
 
     // 3. Inject Sunset & Deprecation Headers for legacy V1 APIs
     if (version === 'v1') {
@@ -145,5 +168,11 @@ export async function middleware(request: NextRequest) {
     return response;
   }
 
-  return NextResponse.next();
+  const response = NextResponse.next({
+    request: {
+      headers: requestHeaders,
+    },
+  });
+  response.headers.set('x-request-id', requestId);
+  return response;
 }

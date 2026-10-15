@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 import { createClient } from 'redis';
+import { logger } from './logger';
 
 interface RateLimitOptions {
   limit: number;
@@ -38,7 +40,7 @@ const redisClient = redisUrl
 let redisConnection: Promise<void> | undefined;
 
 redisClient?.on('error', (error) => {
-  console.error('Redis rate limiter error:', error);
+  logger.error('Redis rate limiter error', error, { module: 'rate-limit' });
 });
 
 // In-memory sliding-window bucket store used when REDIS_URL is not configured
@@ -92,7 +94,10 @@ async function getRedisClient() {
         .then(() => undefined)
         .catch((error: unknown) => {
           redisConnection = undefined;
-          console.warn('Redis rate-limiter connection failed, falling back to memory store:', error);
+          logger.warn('Redis rate-limiter connection failed, falling back to memory store', {
+            module: 'rate-limit',
+            error: error instanceof Error ? error.message : String(error),
+          });
           return undefined;
         });
     }
@@ -121,7 +126,7 @@ export async function checkRateLimit(key: string, opts: RateLimitOptions): Promi
   // If Redis is not available, use the robust in-memory sliding-window limiter
   if (!client) {
     if (!hasLoggedRedisNotice && process.env.NODE_ENV !== 'production') {
-      console.info('[rate-limit] REDIS_URL not set; using in-memory sliding-window limiter.');
+      logger.info('REDIS_URL not set; using in-memory sliding-window limiter', { module: 'rate-limit' });
       hasLoggedRedisNotice = true;
     }
     return checkMemoryRateLimit(key, opts.limit, opts.windowMs);
@@ -141,16 +146,38 @@ export async function checkRateLimit(key: string, opts: RateLimitOptions): Promi
   return allowed === 1;
 }
 
+
 /**
  * Extract client IP securely.
+ * Defends against client-side X-Forwarded-For spoofing:
+ * 1. Checks trusted single-IP platform headers (cf-connecting-ip, x-real-ip).
+ * 2. For multi-hop x-forwarded-for, selects the rightmost valid IP added by the upstream reverse proxy.
+ * 3. Validates IP syntax to prevent cache-key injection.
  */
 export function getClientIp(req: Request): string {
+  // 1. Direct platform headers that cannot be spoofed by downstream clients
+  const cfConnectingIp = req.headers.get('cf-connecting-ip')?.trim();
+  if (cfConnectingIp && isIP(cfConnectingIp) && cfConnectingIp !== '::1' && cfConnectingIp !== '127.0.0.1') {
+    return cfConnectingIp;
+  }
+
+  const xRealIp = req.headers.get('x-real-ip')?.trim();
+  if (xRealIp && isIP(xRealIp) && xRealIp !== '::1' && xRealIp !== '127.0.0.1') {
+    return xRealIp;
+  }
+
+  // 2. X-Forwarded-For: select rightmost valid IP appended by trusted proxy hop
   const forwarded = req.headers.get('x-forwarded-for');
   if (forwarded) {
-    const firstIp = forwarded.split(',')[0].trim();
-    if (firstIp && firstIp !== '::1' && firstIp !== '127.0.0.1') {
-      return firstIp;
+    const hops = forwarded.split(',').map((h) => h.trim()).filter((h) => isIP(h));
+    // Find the rightmost non-loopback IP in the chain
+    for (let i = hops.length - 1; i >= 0; i--) {
+      const hop = hops[i];
+      if (hop !== '::1' && hop !== '127.0.0.1') {
+        return hop;
+      }
     }
   }
-  return req.headers.get('x-real-ip') ?? '127.0.0.1';
+
+  return '127.0.0.1';
 }

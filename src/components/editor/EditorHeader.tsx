@@ -2,7 +2,7 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import {
-  Save,
+  
   Eye,
   Edit3,
   Lock,
@@ -14,7 +14,9 @@ import {
   Maximize2,
   Minimize2,
 } from 'lucide-react';
+
 import type { NoteItem } from '../NoteList';
+
 import {
   SocialPublishPopover,
   type SocialDestination,
@@ -34,8 +36,6 @@ interface EditorHeaderProps {
   saving: boolean;
   title: string;
   content: string;
-  onSaveDraft: () => void;
-  onSaveNote: () => void;
   // Social publishing props
   socialDestinations: SocialDestination[];
   selectedDestinationIds: string[];
@@ -62,8 +62,6 @@ export function EditorHeader({
   saving,
   title,
   content,
-  onSaveDraft,
-  onSaveNote,
   socialDestinations,
   selectedDestinationIds,
   socialPickerOpen,
@@ -164,14 +162,6 @@ export function EditorHeader({
         </div>
       </div>
 
-      {/* Center: Reading Metrics */}
-      <div className="hidden md:flex items-center space-x-2 text-[11px] text-(--text-muted) select-none">
-        <span>{metrics.words} words</span>
-        <span>·</span>
-        <span>{metrics.characters} chars</span>
-        <span>·</span>
-        <span>{metrics.readingTimeMinutes} min read</span>
-      </div>
 
       {/* Right: Actions */}
       <div className="flex items-center gap-2">
@@ -288,34 +278,7 @@ export function EditorHeader({
           />
         </div>
 
-        {/* Save as Draft */}
-        <button
-          onClick={onSaveDraft}
-          disabled={saving || (!isDirty && !isNewNoteMode && (!note || note.isDraft))}
-          className="flex px-2 py-1.5 sm:px-3 text-xs font-bold rounded-xl btn-interactive focus-ring border border-(--border-color) bg-(--bg-card) text-(--text-main) hover:border-(--primary) items-center space-x-1 disabled:opacity-50"
-          aria-label={saving ? 'Saving draft...' : 'Save as Draft'}
-        >
-          <Save className="w-4 h-4" />
-          <span className="text-[10px] sm:text-xs">{saving ? 'Saving…' : 'Draft'}</span>
-        </button>
-
-        {/* Publish / Save Note */}
-        <button
-          onClick={onSaveNote}
-          disabled={saving || (!isDirty && !isNewNoteMode && !note?.isDraft)}
-          className={`flex px-2 py-1.5 sm:px-4 text-xs font-bold rounded-xl btn-interactive focus-ring shadow-sm items-center space-x-1 transition-all ${
-            isDirty
-              ? 'bg-(--primary) text-(--primary-contrast) hover:opacity-90'
-              : 'bg-(--bg-card) text-(--text-muted) border border-(--border-color) cursor-not-allowed'
-          } disabled:opacity-50`}
-          title={note?.isDraft ? 'Publish this note' : isDirty ? 'Save changes (Cmd+S)' : 'No changes to save'}
-          aria-label={saving ? 'Saving note...' : note?.isDraft ? 'Publish Note' : isDirty ? 'Save Note' : 'No changes'}
-        >
-          <Save className="w-4 h-4" />
-          <span className="text-[10px] sm:text-xs">
-            {saving ? 'Saving…' : note?.isDraft ? 'Publish' : isDirty ? 'Save' : 'Saved'}
-          </span>
-        </button>
+       
       </div>
     </div>
   );

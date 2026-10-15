@@ -1,14 +1,7 @@
 'use client';
 
 import React, { forwardRef, useState, useEffect, useLayoutEffect, useRef, useMemo, useImperativeHandle } from 'react';
-import {
-  AlertCircle,
-  CheckCircle2,
-  Calendar,
-  ArrowLeft,
-  Plus,
-  RotateCcw,
-} from 'lucide-react';
+import { AlertCircle, ArrowLeft } from 'lucide-react';
 
 import type { NoteItem } from './NoteList';
 import { MarkdownPreview } from './MarkdownPreview';
@@ -16,6 +9,11 @@ import {
   EditorHeader,
   TagManager,
   MarkdownToolbar,
+  RichTextEditor,
+  EditorEmptyState,
+  DraftRecoveryBanner,
+  SocialFeedbackBanner,
+  EditorActionFooter,
   type SocialDestination,
   type SocialPublishResult,
 } from './editor';
@@ -73,8 +71,6 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
   // Form Validation states
   const [titleError, setTitleError] = useState<string | null>(null);
   const [contentError, setContentError] = useState<string | null>(null);
-  const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [socialDestinations, setSocialDestinations] = useState<SocialDestination[]>([]);
   const [selectedDestinationIds, setSelectedDestinationIds] = useState<string[]>([]);
@@ -88,9 +84,13 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
 
   const titleInputRef = useRef<HTMLInputElement>(null);
   const contentInputRef = useRef<HTMLTextAreaElement>(null);
+  const richEditorRef = useRef<HTMLDivElement>(null);
   const socialTriggerRef = useRef<HTMLButtonElement>(null);
   const socialPickerRef = useRef<HTMLDivElement>(null);
   const loadedNoteIdRef = useRef<string | null>(null);
+  const handleSaveRef = useRef<() => void>(() => {});
+  const onBackMobileRef = useRef(onBackMobile);
+  onBackMobileRef.current = onBackMobile;
 
   const handleContentKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (!contentInputRef.current) return;
@@ -197,8 +197,6 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
     setDraftId(note.id);
     setTitleError(null);
     setContentError(null);
-    setSaveSuccess(null);
-    setSaveError(null);
 
     // Check for offline backup newer than remote note
     const backup = getDraftBackup(note.id);
@@ -222,8 +220,6 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
       setDraftId(undefined);
       setTitleError(null);
       setContentError(null);
-      setSaveSuccess(null);
-      setSaveError(null);
 
       const backup = getDraftBackup('new_note');
       if (backup && (backup.title.trim() || backup.content.trim())) {
@@ -273,11 +269,11 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        handleSave();
+        handleSaveRef.current();
       } else if (e.key === 'Escape' && !isZenMode) {
         if (window.innerWidth < 768) {
           e.preventDefault();
-          onBackMobile();
+          onBackMobileRef.current();
         } else if (note?.id) {
           const activeItem = document.getElementById(`note-item-${note.id}`);
           if (activeItem) {
@@ -289,7 +285,7 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  });
+  }, [isZenMode, note?.id]);
 
   const handleAddTag = () => {
     const trimmed = tagInput.trim().replace(/^#/, '');
@@ -379,8 +375,6 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
     }
 
     setSaving(true);
-    setSaveSuccess(null);
-    setSaveError(null);
     try {
       const savedDraft = await onSaveDraft({
         id: note?.id ?? draftId,
@@ -395,12 +389,10 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
       setRecoveredBackup(null);
       if (openDraft) onDraftSaved(savedDraft);
       if (showSuccess) {
-        setSaveSuccess('Draft saved successfully.');
         toast.success('Draft saved successfully.');
       }
       return true;
     } catch {
-      setSaveError('Draft could not be saved to cloud. Changes are safely stored in local backup.');
       toast.error('Cloud save failed — changes saved to offline backup');
       return false;
     } finally {
@@ -413,14 +405,12 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
       if (!isGuest) {
         const saved = await saveDraft(false, true);
         if (saved) {
-          setSaveSuccess('Saved as a draft. Complete the required fields before publishing.');
+          toast.info('Saved as draft. Add required fields before publishing.');
         }
       }
       return;
     }
     setSaving(true);
-    setSaveSuccess(null);
-    setSaveError(null);
 
     try {
       await onSaveNote({
@@ -433,16 +423,14 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
       });
       clearDraftBackup(note?.id ?? draftId ?? (isNewNoteMode ? 'new_note' : null));
       setRecoveredBackup(null);
-      setSaveSuccess('Note published successfully.');
       toast.success('Note published successfully.');
-      setTimeout(() => setSaveSuccess(null), 3000);
     } catch {
-      setSaveError('Note could not be saved. Your changes are saved in local backup; try again.');
       toast.error('Network drop — note preserved in local backup');
     } finally {
       setSaving(false);
     }
   };
+  handleSaveRef.current = handleSave;
 
   const handlePublishToSocial = async () => {
     if (!note || isNewNoteMode || isDirty || !title.trim() || !content.trim() || !selectedDestinationIds.length) return;
@@ -481,34 +469,7 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
   }));
 
   if (!note && !isNewNoteMode) {
-    return (
-      <div className="hidden md:flex flex-1 flex-col items-center justify-center p-8 text-center bg-(--bg-main) space-y-4" aria-label="No Note Selected">
-        <div className="p-4 bg-(--bg-surface) border border-(--border-color) rounded-2xl shadow-sm text-(--primary)">
-          <Calendar className="w-10 h-10" />
-        </div>
-        <div className="space-y-1 max-w-sm">
-          <h2 className="text-xl font-bold text-(--text-main)">Select a note to view</h2>
-          <p className="text-xs text-(--text-muted) leading-relaxed">
-            Choose a note from the list on the left or create a new note to start capturing your ideas.
-          </p>
-        </div>
-        <button
-          onClick={() => {
-            if (isGuest) {
-              onOpenAuth?.();
-              return;
-            }
-            // Trigger new note via focus
-            const newBtn = document.querySelector('button[title*="Cmd+N"]') as HTMLButtonElement;
-            newBtn?.click();
-          }}
-          className="px-4 py-2 bg-(--primary) text-(--primary-contrast) text-xs font-bold rounded-xl btn-interactive focus-ring shadow-sm flex items-center space-x-2"
-        >
-          <Plus className="w-4 h-4" />
-          <span>{isGuest ? 'Sign In to Create Note' : 'Create New Note'}</span>
-        </button>
-      </div>
-    );
+    return <EditorEmptyState isGuest={isGuest} onOpenAuth={onOpenAuth} />;
   }
 
   return (
@@ -525,8 +486,6 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
         saving={saving}
         title={title}
         content={content}
-        onSaveDraft={() => void saveDraft(true, true)}
-        onSaveNote={handleSave}
         socialDestinations={socialDestinations}
         selectedDestinationIds={selectedDestinationIds}
         socialPickerOpen={socialPickerOpen}
@@ -543,65 +502,18 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
 
       {/* Offline Draft Recovery Banner */}
       {recoveredBackup && (
-        <div
-          role="alert"
-          className="motion-fade-in mx-6 mt-4 p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2 shadow-sm"
-        >
-          <div className="flex items-center space-x-2 min-w-0">
-            <RotateCcw className="w-4 h-4 text-amber-400 shrink-0" />
-            <span>
-              Unsaved offline changes found from{' '}
-              <strong className="text-amber-300 font-semibold">
-                {new Date(recoveredBackup.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-              </strong>
-              .
-            </span>
-          </div>
-          <div className="flex items-center space-x-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleRestoreBackup}
-              className="px-2.5 py-1 bg-amber-500 text-slate-950 font-bold rounded-lg hover:bg-amber-400 transition-colors cursor-pointer text-[11px]"
-            >
-              Restore
-            </button>
-            <button
-              type="button"
-              onClick={handleDiscardBackup}
-              className="px-2 py-1 text-amber-300/70 hover:text-amber-200 transition-colors cursor-pointer text-[11px]"
-            >
-              Discard
-            </button>
-          </div>
-        </div>
+        <DraftRecoveryBanner
+          backup={recoveredBackup}
+          onRestore={handleRestoreBackup}
+          onDiscard={handleDiscardBackup}
+        />
       )}
 
-      {/* Validation Toast Feedback */}
-      {saveSuccess && (
-        <div className="motion-fade-in mx-6 mt-4 p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-400 text-xs font-semibold flex items-center space-x-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{saveSuccess}</span>
-        </div>
-      )}
-      {saveError && (
-        <div role="alert" className="mx-6 mt-4 p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400 text-xs font-semibold">
-          {saveError}
-        </div>
-      )}
-      {socialResults.length > 0 && (
-        <div className="mx-6 mt-4 p-3 bg-(--bg-surface) border border-(--border-color) rounded-xl space-y-1 text-xs" role="status">
-          {socialResults.map((result) => (
-            <p key={result.accountId} className={result.status === 'PUBLISHED' ? 'text-emerald-400' : 'text-amber-400'}>
-              <strong>{result.displayName}:</strong> {result.message}
-            </p>
-          ))}
-        </div>
-      )}
-      {socialError && (
-        <div className="mx-6 mt-4 p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400 text-xs font-semibold" role="alert">
-          {socialError}
-        </div>
-      )}
+      {/* Social Feedback / Error Banners */}
+      <SocialFeedbackBanner
+        results={socialResults}
+        error={socialError}
+      />
 
       {/* Mobile Back Navigation Sub-Bar */}
       <div className="px-4 py-2 bg-(--bg-card) border-b border-(--border-color) flex items-center justify-between md:hidden shrink-0">
@@ -672,27 +584,22 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
               contentError ? 'border-red-500 ring-1 ring-red-500/30' : 'border-(--border-color) focus-within:border-(--primary)'
             }`}>
               <MarkdownToolbar
+                editorRef={richEditorRef}
                 textareaRef={contentInputRef}
                 onContentChange={(newText) => {
                   setContent(newText);
                   if (contentError) setContentError(null);
                 }}
               />
-              <textarea
-                ref={contentInputRef}
-                id="note-content-input"
-                placeholder="Type your notes here... Line breaks and Markdown text are preserved."
+              <RichTextEditor
+                editorRef={richEditorRef}
                 value={content}
-                onChange={(e) => {
-                  setContent(e.target.value);
+                onChange={(newText) => {
+                  setContent(newText);
                   if (contentError) setContentError(null);
                 }}
-                onKeyDown={handleContentKeyDown}
-                aria-invalid={contentError ? 'true' : 'false'}
-                aria-describedby={contentError ? 'content-error-msg' : undefined}
-                className="w-full min-h-64 md:min-h-96 p-4 bg-transparent border-0 text-sm leading-relaxed text-(--text-main) placeholder-(--text-muted)/50 focus:outline-none resize-y"
-                style={{ fontFamily: 'var(--font-family-active)' }}
               />
+         
               {contentError && (
                 <p id="content-error-msg" className="text-xs font-medium text-red-500 flex items-center space-x-1 p-3 pt-0">
                   <AlertCircle className="w-3.5 h-3.5" />
@@ -705,6 +612,15 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
           )}
         </div>
 
+        {/* Action Buttons Below Content Area */}
+        <EditorActionFooter
+          note={note}
+          isNewNoteMode={isNewNoteMode}
+          isDirty={isDirty}
+          saving={saving}
+          onSaveDraft={() => void saveDraft(true, true)}
+          onSaveNote={handleSave}
+        />
 
       </div>
     </div>

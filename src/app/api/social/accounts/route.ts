@@ -2,11 +2,16 @@ import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { getConfiguredSocialProviders } from '@/lib/social';
+import { logger } from '@/lib/logger';
+import { createErrorResponse } from '@/lib/api-response';
 
-export async function GET() {
+export async function GET(request: Request) {
+  const requestId = request.headers.get('x-request-id') || undefined;
+  const log = logger.child({ module: 'api/social/accounts', requestId });
+
   const user = await getCurrentUser();
   if (!user) {
-    return NextResponse.json({ error: 'Sign in to view connected social accounts.' }, { status: 401 });
+    return createErrorResponse('Sign in to view connected social accounts.', 401, requestId);
   }
 
   try {
@@ -27,9 +32,11 @@ export async function GET() {
         needsReauthorization: account.expiresAt !== null && account.expiresAt <= new Date(),
       })),
       configuredProviders: getConfiguredSocialProviders(),
+    }, {
+      headers: requestId ? { 'x-request-id': requestId } : undefined,
     });
   } catch (error) {
-    console.error('Error fetching social destinations:', error);
-    return NextResponse.json({ error: 'Could not load social destinations.' }, { status: 500 });
+    log.error('Error fetching social destinations', error);
+    return createErrorResponse('Could not load social destinations.', 500, requestId);
   }
 }

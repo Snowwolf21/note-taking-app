@@ -3,6 +3,9 @@ import { z } from 'zod';
 import { db } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
 import { getNoteOwner, ownsNote } from '@/lib/note-ownership';
+import { safeParseTags } from '@/lib/utils';
+import { logger } from '@/lib/logger';
+import { createErrorResponse } from '@/lib/api-response';
 
 // ─── Zod Schemas ─────────────────────────────────────────────────────────────
 
@@ -23,8 +26,11 @@ export async function GET(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const requestId = req.headers.get('x-request-id') || undefined;
+
   try {
     const { id } = await params;
+    const log = logger.child({ module: 'api/v1/notes/[id]', requestId, noteId: id });
     const currentUser = await getCurrentUser();
     const owner = await getNoteOwner(currentUser);
 
@@ -33,26 +39,28 @@ export async function GET(
     });
 
     if (!note) {
-      return NextResponse.json({ error: 'Note not found' }, { status: 404 });
+      return createErrorResponse('Note not found', 404, requestId);
     }
 
     if (!ownsNote(note, owner)) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      return createErrorResponse('Forbidden', 403, requestId);
     }
 
     if (note.isDraft && !currentUser) {
-      return NextResponse.json({ error: 'Sign in to access drafts' }, { status: 401 });
+      return createErrorResponse('Sign in to access drafts', 401, requestId);
     }
 
     return NextResponse.json({
       note: {
         ...note,
-        tags: typeof note.tags === 'string' ? JSON.parse(note.tags || '[]') : note.tags,
+        tags: safeParseTags(note.tags),
       },
+    }, {
+      headers: requestId ? { 'x-request-id': requestId } : undefined,
     });
   } catch (error) {
-    console.error('Error fetching note:', error);
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+    logger.error('Error fetching note', error, { requestId });
+    return createErrorResponse('Internal server error', 500, requestId);
   }
 }
 
@@ -60,60 +68,75 @@ export async function PUT(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const requestId = req.headers.get('x-request-id') || undefined;
+
   try {
     const { id } = await params;
+    const log = logger.child({ module: 'api/v1/notes/[id]', requestId, noteId: id });
     const currentUser = await getCurrentUser();
     const owner = await getNoteOwner(currentUser);
     const body = await req.json();
     const parsed = UpdateNoteSchema.safeParse(body);
     if (!parsed.success) {
-      return NextResponse.json({ error: parsed.error.issues[0].message }, { status: 400 });
+      return createErrorResponse(parsed.error.issues[0].message, 400, requestId);
     }
     const { title, content, tags, isArchived, isDraft } = parsed.data;
 
-    const existing = await db.note.findUnique({ where: { id } });
-    if (!existing) {
-      return NextResponse.json({ error: 'Note not found' }, { status: 404 });
-    }
+    const txResult = await db.$transaction(async (tx) => {
+      const existing = await tx.note.findUnique({ where: { id } });
+      if (!existing) {
+        return { error: 'Note not found', status: 404 } as const;
+      }
 
-    if (!ownsNote(existing, owner)) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-    }
+      if (!ownsNote(existing, owner)) {
+        return { error: 'Forbidden', status: 403 } as const;
+      }
 
-    if ((existing.isDraft || isDraft === true) && !currentUser) {
-      return NextResponse.json({ error: 'Sign in to save drafts' }, { status: 401 });
-    }
+      if ((existing.isDraft || isDraft === true) && !currentUser) {
+        return { error: 'Sign in to save drafts', status: 401 } as const;
+      }
 
-    const nextTitle = title ?? existing.title;
-    const nextContent = content ?? existing.content;
-    const nextIsDraft = isDraft ?? existing.isDraft;
-    if (!nextIsDraft && (!nextTitle.trim() || !nextContent.trim())) {
-      return NextResponse.json(
-        { error: 'A title and content are required to publish a note.' },
-        { status: 400 }
-      );
-    }
+      const nextTitle = title ?? existing.title;
+      const nextContent = content ?? existing.content;
+      const nextIsDraft = isDraft ?? existing.isDraft;
+      if (!nextIsDraft && (!nextTitle.trim() || !nextContent.trim())) {
+        return {
+          error: 'A title and content are required to publish a note.',
+          status: 400,
+        } as const;
+      }
 
-    const updatedNote = await db.note.update({
-      where: { id },
-      data: {
-        title: nextTitle.trim(),
-        content: nextContent.trim(),
-        ...(tags !== undefined ? { tags: JSON.stringify(tags) } : {}),
-        isArchived: nextIsDraft ? false : (isArchived ?? existing.isArchived),
-        isDraft: nextIsDraft,
-      },
+      const note = await tx.note.update({
+        where: { id },
+        data: {
+          title: nextTitle.trim(),
+          content: nextContent.trim(),
+          ...(tags !== undefined ? { tags: JSON.stringify(tags) } : {}),
+          isArchived: nextIsDraft ? false : (isArchived ?? existing.isArchived),
+          isDraft: nextIsDraft,
+        },
+      });
+
+      return { note, status: 200 } as const;
     });
+
+    if ('error' in txResult && txResult.error) {
+      return createErrorResponse(txResult.error, txResult.status, requestId);
+    }
+
+    log.info('Note updated', { isDraft: txResult.note.isDraft });
 
     return NextResponse.json({
       note: {
-        ...updatedNote,
-        tags: tags ?? (typeof updatedNote.tags === 'string' ? JSON.parse(updatedNote.tags || '[]') : updatedNote.tags),
+        ...txResult.note,
+        tags: tags ?? safeParseTags(txResult.note.tags),
       },
+    }, {
+      headers: requestId ? { 'x-request-id': requestId } : undefined,
     });
   } catch (error) {
-    console.error('Error updating note:', error);
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+    logger.error('Error updating note', error, { requestId });
+    return createErrorResponse('Internal server error', 500, requestId);
   }
 }
 
@@ -121,45 +144,60 @@ export async function PATCH(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const requestId = req.headers.get('x-request-id') || undefined;
+
   try {
     const { id } = await params;
+    const log = logger.child({ module: 'api/v1/notes/[id]', requestId, noteId: id });
     const currentUser = await getCurrentUser();
     const owner = await getNoteOwner(currentUser);
     const body = await req.json();
 
     const parsed = ArchiveNoteSchema.safeParse(body);
     if (!parsed.success) {
-      return NextResponse.json({ error: parsed.error.issues[0].message }, { status: 400 });
+      return createErrorResponse(parsed.error.issues[0].message, 400, requestId);
     }
     const { isArchived } = parsed.data;
 
-    const existing = await db.note.findUnique({ where: { id } });
-    if (!existing) {
-      return NextResponse.json({ error: 'Note not found' }, { status: 404 });
-    }
+    const txResult = await db.$transaction(async (tx) => {
+      const existing = await tx.note.findUnique({ where: { id } });
+      if (!existing) {
+        return { error: 'Note not found', status: 404 } as const;
+      }
 
-    if (!ownsNote(existing, owner)) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-    }
+      if (!ownsNote(existing, owner)) {
+        return { error: 'Forbidden', status: 403 } as const;
+      }
 
-    if (existing.isDraft) {
-      return NextResponse.json({ error: 'Drafts cannot be archived' }, { status: 400 });
-    }
+      if (existing.isDraft) {
+        return { error: 'Drafts cannot be archived', status: 400 } as const;
+      }
 
-    const updated = await db.note.update({
-      where: { id },
-      data: { isArchived: Boolean(isArchived) },
+      const note = await tx.note.update({
+        where: { id },
+        data: { isArchived: Boolean(isArchived) },
+      });
+
+      return { note, status: 200 } as const;
     });
+
+    if ('error' in txResult && txResult.error) {
+      return createErrorResponse(txResult.error, txResult.status, requestId);
+    }
+
+    log.info('Note archive state toggled', { isArchived });
 
     return NextResponse.json({
       note: {
-        ...updated,
-        tags: typeof updated.tags === 'string' ? JSON.parse(updated.tags || '[]') : updated.tags,
+        ...txResult.note,
+        tags: safeParseTags(txResult.note.tags),
       },
+    }, {
+      headers: requestId ? { 'x-request-id': requestId } : undefined,
     });
   } catch (error) {
-    console.error('Error toggling archive:', error);
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+    logger.error('Error toggling archive', error, { requestId });
+    return createErrorResponse('Internal server error', 500, requestId);
   }
 }
 
@@ -167,29 +205,43 @@ export async function DELETE(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const requestId = req.headers.get('x-request-id') || undefined;
+
   try {
     const { id } = await params;
+    const log = logger.child({ module: 'api/v1/notes/[id]', requestId, noteId: id });
     const currentUser = await getCurrentUser();
     const owner = await getNoteOwner(currentUser);
 
-    const existing = await db.note.findUnique({ where: { id } });
-    if (!existing) {
-      return NextResponse.json({ error: 'Note not found' }, { status: 404 });
+    const txResult = await db.$transaction(async (tx) => {
+      const existing = await tx.note.findUnique({ where: { id } });
+      if (!existing) {
+        return { error: 'Note not found', status: 404 } as const;
+      }
+
+      if (!ownsNote(existing, owner)) {
+        return { error: 'Forbidden', status: 403 } as const;
+      }
+
+      if (existing.isDraft && !currentUser) {
+        return { error: 'Sign in to delete drafts', status: 401 } as const;
+      }
+
+      await tx.note.delete({ where: { id } });
+      return { success: true, status: 200 } as const;
+    });
+
+    if ('error' in txResult && txResult.error) {
+      return createErrorResponse(txResult.error, txResult.status, requestId);
     }
 
-    if (!ownsNote(existing, owner)) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-    }
+    log.info('Note deleted');
 
-    if (existing.isDraft && !currentUser) {
-      return NextResponse.json({ error: 'Sign in to delete drafts' }, { status: 401 });
-    }
-
-    await db.note.delete({ where: { id } });
-
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true }, {
+      headers: requestId ? { 'x-request-id': requestId } : undefined,
+    });
   } catch (error) {
-    console.error('Error deleting note:', error);
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+    logger.error('Error deleting note', error, { requestId });
+    return createErrorResponse('Internal server error', 500, requestId);
   }
 }

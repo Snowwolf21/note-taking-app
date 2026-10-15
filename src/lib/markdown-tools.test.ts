@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { calculateReadingMetrics, applyMarkdownAction } from './markdown-tools';
+import { calculateReadingMetrics, applyMarkdownAction, insertTextAtCursor } from './markdown-tools';
 
 describe('Markdown Tools Utility', () => {
   describe('calculateReadingMetrics', () => {
@@ -94,7 +94,103 @@ describe('Markdown Tools Utility', () => {
       } as unknown as HTMLTextAreaElement;
 
       const resultCheck = applyMarkdownAction(mockTextarea, 'check');
-      expect(resultCheck).toBe('- [ ] Buy milk\n');
+      expect(resultCheck).toBe('- [ ] Buy milk');
+    });
+
+    it('toggles bold off when text is already bolded without stacking asterisks', () => {
+      const mockTextarea = {
+        value: '**Already bold**',
+        selectionStart: 0,
+        selectionEnd: 16,
+        setSelectionRange: vi.fn(),
+        focus: vi.fn(),
+        dispatchEvent: vi.fn(),
+      } as unknown as HTMLTextAreaElement;
+
+      const result = applyMarkdownAction(mockTextarea, 'bold');
+      expect(result).toBe('Already bold');
+    });
+
+    it('toggles heading off when clicked again and switches heading level cleanly without stacking hash signs', () => {
+      const mockTextarea = {
+        value: '# Heading One',
+        selectionStart: 0,
+        selectionEnd: 13,
+        setSelectionRange: vi.fn(),
+        focus: vi.fn(),
+        dispatchEvent: vi.fn(),
+      } as unknown as HTMLTextAreaElement;
+
+      // Clicking H1 again toggles it off
+      const toggledOff = applyMarkdownAction(mockTextarea, 'h1');
+      expect(toggledOff).toBe('Heading One');
+
+      // Now set back to # Heading One and click H2 -> switches cleanly without # #
+      mockTextarea.value = '# Heading One';
+      mockTextarea.selectionStart = 0;
+      mockTextarea.selectionEnd = 13;
+      const switchedToH2 = applyMarkdownAction(mockTextarea, 'h2');
+      expect(switchedToH2).toBe('## Heading One');
+    });
+
+    it('toggles bullet list off when line is already bulleted', () => {
+      const mockTextarea = {
+        value: '- Item 1',
+        selectionStart: 0,
+        selectionEnd: 8,
+        setSelectionRange: vi.fn(),
+        focus: vi.fn(),
+        dispatchEvent: vi.fn(),
+      } as unknown as HTMLTextAreaElement;
+
+      const toggled = applyMarkdownAction(mockTextarea, 'bullet');
+      expect(toggled).toBe('Item 1');
+    });
+  });
+
+  describe('insertTextAtCursor', () => {
+    it('replaces highlighted selection with new text', () => {
+      const mockTextarea = {
+        value: 'The quick brown fox jumps',
+        selectionStart: 10,
+        selectionEnd: 19, // 'brown fox'
+        setSelectionRange: vi.fn(),
+        focus: vi.fn(),
+        dispatchEvent: vi.fn(),
+      } as unknown as HTMLTextAreaElement;
+
+      const result = insertTextAtCursor(mockTextarea, 'golden retriever');
+      expect(result).toBe('The quick golden retriever jumps');
+      expect(mockTextarea.setSelectionRange).toHaveBeenCalledWith(26, 26);
+    });
+
+    it('inserts text at cursor position and adds leading space if needed', () => {
+      const mockTextarea = {
+        value: 'Hello',
+        selectionStart: 5,
+        selectionEnd: 5,
+        setSelectionRange: vi.fn(),
+        focus: vi.fn(),
+        dispatchEvent: vi.fn(),
+      } as unknown as HTMLTextAreaElement;
+
+      const result = insertTextAtCursor(mockTextarea, 'world');
+      expect(result).toBe('Hello world');
+      expect(mockTextarea.setSelectionRange).toHaveBeenCalledWith(11, 11);
+    });
+
+    it('does not add double spaces when text already ends with space', () => {
+      const mockTextarea = {
+        value: 'Hello ',
+        selectionStart: 6,
+        selectionEnd: 6,
+        setSelectionRange: vi.fn(),
+        focus: vi.fn(),
+        dispatchEvent: vi.fn(),
+      } as unknown as HTMLTextAreaElement;
+
+      const result = insertTextAtCursor(mockTextarea, 'world');
+      expect(result).toBe('Hello world');
     });
   });
 });

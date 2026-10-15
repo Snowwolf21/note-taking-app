@@ -5,6 +5,9 @@ import { db } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
 import { getNoteOwner, getNoteOwnerWhere } from '@/lib/note-ownership';
 import { INITIAL_DEMO_NOTES } from '@/lib/demo-notes';
+import { safeParseTags } from '@/lib/utils';
+import { logger } from '@/lib/logger';
+import { createErrorResponse } from '@/lib/api-response';
 
 // ─── Zod Schemas ─────────────────────────────────────────────────────────────
 
@@ -25,6 +28,9 @@ const CreateNoteSchema = z.object({
 
 
 export async function GET(req: Request) {
+  const requestId = req.headers.get('x-request-id') || undefined;
+  const log = logger.child({ module: 'api/v1/notes', requestId });
+
   try {
     const currentUser = await getCurrentUser();
     const owner = await getNoteOwner(currentUser);
@@ -37,7 +43,7 @@ export async function GET(req: Request) {
     const archived = searchParams.get('archived') === 'true';
 
     if (drafts && !currentUser) {
-      return NextResponse.json({ error: 'Sign in to view drafts' }, { status: 401 });
+      return createErrorResponse('Sign in to view drafts', 401, requestId);
     }
 
     // 1. One-time seeding for first-time guest sessions (never resurrect after user deletion)
@@ -75,7 +81,7 @@ export async function GET(req: Request) {
     };
 
     if (tag && tag.trim()) {
-      whereClause.tags = { contains: tag.trim() };
+      whereClause.tags = { contains: `"${tag.trim()}"` };
     }
 
     if (search && search.trim()) {
@@ -96,7 +102,10 @@ export async function GET(req: Request) {
 
     let validCursor: string | undefined = undefined;
     if (cursor) {
-      const cursorRecord = await db.note.findUnique({ where: { id: cursor }, select: { id: true } });
+      const cursorRecord = await db.note.findFirst({
+        where: { id: cursor, ...ownerWhere },
+        select: { id: true },
+      });
       if (cursorRecord) validCursor = cursor;
     }
 
@@ -127,7 +136,7 @@ export async function GET(req: Request) {
 
     const formattedNotes = items.map((n) => ({
       ...n,
-      tags: typeof n.tags === 'string' ? JSON.parse(n.tags || '[]') : n.tags,
+      tags: safeParseTags(n.tags),
     }));
 
     return NextResponse.json({
@@ -142,12 +151,15 @@ export async function GET(req: Request) {
       counts: { all: allCount, archived: archivedCount, drafts: draftsCount },
     });
   } catch (error) {
-    console.error('Error fetching notes:', error);
-    return NextResponse.json({ error: 'Failed to fetch notes' }, { status: 500 });
+    log.error('Error fetching notes', error);
+    return createErrorResponse('Failed to fetch notes', 500, requestId);
   }
 }
 
 export async function POST(req: Request) {
+  const requestId = req.headers.get('x-request-id') || undefined;
+  const log = logger.child({ module: 'api/v1/notes', requestId });
+
   try {
     const currentUser = await getCurrentUser();
     const owner = await getNoteOwner(currentUser);
@@ -155,11 +167,11 @@ export async function POST(req: Request) {
 
     const parsed = CreateNoteSchema.safeParse(body);
     if (!parsed.success) {
-      return NextResponse.json({ error: parsed.error.issues[0].message }, { status: 400 });
+      return createErrorResponse(parsed.error.issues[0].message, 400, requestId);
     }
     const { title, content, tags, isArchived, isDraft } = parsed.data;
     if (isDraft && !currentUser) {
-      return NextResponse.json({ error: 'Sign in to save drafts' }, { status: 401 });
+      return createErrorResponse('Sign in to save drafts', 401, requestId);
     }
 
     const note = await db.note.create({
@@ -173,14 +185,18 @@ export async function POST(req: Request) {
       },
     });
 
+    log.info('Note created successfully', { noteId: note.id, isDraft });
+
     return NextResponse.json({
       note: {
         ...note,
         tags,
       },
+    }, {
+      headers: requestId ? { 'x-request-id': requestId } : undefined,
     });
   } catch (error) {
-    console.error('Error creating note:', error);
-    return NextResponse.json({ error: 'Failed to create note' }, { status: 500 });
+    log.error('Error creating note', error);
+    return createErrorResponse('Failed to create note', 500, requestId);
   }
 }

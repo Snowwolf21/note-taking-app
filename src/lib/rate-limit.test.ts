@@ -40,18 +40,51 @@ describe('Rate Limiter Utilities', () => {
   });
 
   describe('Client IP Extraction', () => {
-    it('extracts IP from x-forwarded-for header', () => {
+    it('prioritizes cf-connecting-ip when present', () => {
       const req = new Request('http://localhost:3000/api/auth', {
-        headers: { 'x-forwarded-for': '203.0.113.195, 70.41.3.18' },
+        headers: {
+          'cf-connecting-ip': '198.51.100.1',
+          'x-real-ip': '198.51.100.2',
+          'x-forwarded-for': '203.0.113.195, 70.41.3.18',
+        },
+      });
+      expect(getClientIp(req)).toBe('198.51.100.1');
+    });
+
+    it('prioritizes x-real-ip over x-forwarded-for', () => {
+      const req = new Request('http://localhost:3000/api/auth', {
+        headers: {
+          'x-real-ip': '198.51.100.42',
+          'x-forwarded-for': '203.0.113.195, 70.41.3.18',
+        },
+      });
+      expect(getClientIp(req)).toBe('198.51.100.42');
+    });
+
+    it('extracts rightmost valid IP from multi-hop x-forwarded-for to prevent spoofing', () => {
+      // Leftmost is client-spoofed (e.g. 1.2.3.4), rightmost is proxy-appended
+      const req = new Request('http://localhost:3000/api/auth', {
+        headers: { 'x-forwarded-for': '1.2.3.4, 70.41.3.18' },
+      });
+      expect(getClientIp(req)).toBe('70.41.3.18');
+    });
+
+    it('extracts valid single-hop IP from x-forwarded-for', () => {
+      const req = new Request('http://localhost:3000/api/auth', {
+        headers: { 'x-forwarded-for': '203.0.113.195' },
       });
       expect(getClientIp(req)).toBe('203.0.113.195');
     });
 
-    it('extracts IP from x-real-ip header when x-forwarded-for is absent', () => {
+    it('ignores invalid or malformed IP headers', () => {
       const req = new Request('http://localhost:3000/api/auth', {
-        headers: { 'x-real-ip': '198.51.100.42' },
+        headers: {
+          'cf-connecting-ip': 'invalid-not-an-ip',
+          'x-real-ip': '999.999.999.999',
+          'x-forwarded-for': 'malicious; injection',
+        },
       });
-      expect(getClientIp(req)).toBe('198.51.100.42');
+      expect(getClientIp(req)).toBe('127.0.0.1');
     });
 
     it('falls back to 127.0.0.1 when no IP headers are present', () => {

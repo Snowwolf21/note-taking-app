@@ -1,7 +1,7 @@
 'use client';
 
-import React from 'react';
-import { AlertCircle, RotateCcw } from 'lucide-react';
+import React, { useEffect } from 'react';
+import { RotateCcw, AlertCircle } from 'lucide-react';
 
 export default function GlobalError({
   error,
@@ -10,29 +10,55 @@ export default function GlobalError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  useEffect(() => {
+    console.error('Inkwell root layout error:', error);
+  }, [error]);
+
   return (
     <html lang="en">
-      <body className="min-h-screen w-full flex items-center justify-center p-6 bg-[#0f172a] text-[#f8fafc] font-sans antialiased">
-        <div className="max-w-md w-full bg-[#1e293b] border border-[#334155] rounded-2xl p-8 shadow-2xl space-y-6 text-center">
-          <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-center text-rose-400">
-            <AlertCircle className="w-7 h-7" />
+      <body
+        className="min-h-dvh w-full flex items-center justify-center p-6 bg-[#0f172a] text-[#f8fafc] font-sans antialiased m-0"
+        style={{
+          backgroundColor: '#0c0f17',
+          color: '#f1f5f9',
+          fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+        }}
+      >
+        <main className="max-w-md w-full text-center space-y-6" role="alert">
+          {/* Minimalist Icon Badge */}
+          <div
+            className="mx-auto w-12 h-12 rounded-2xl flex items-center justify-center"
+            style={{
+              backgroundColor: '#181d29',
+              border: '1px solid #283042',
+              color: '#94a3b8',
+            }}
+          >
+            <AlertCircle className="w-5 h-5 text-slate-400" />
           </div>
 
+          {/* Clean Typography */}
           <div className="space-y-2">
-            <h1 className="text-xl font-bold">Application Error</h1>
-            <p className="text-xs text-[#94a3b8] leading-relaxed">
-              Inkwell hit a critical error. Try reloading the application.
+            <h1 className="text-2xl font-bold tracking-tight text-slate-100">
+              Something interrupted Inkwell
+            </h1>
+            <p className="text-sm text-slate-400 leading-relaxed max-w-sm mx-auto">
+              A critical application error occurred. Your notes and offline drafts remain safe in storage.
             </p>
           </div>
 
-          <button
-            onClick={() => reset()}
-            className="w-full py-2.5 px-4 bg-[#06b6d4] text-[#0f172a] text-xs font-bold rounded-xl flex items-center justify-center space-x-2 cursor-pointer hover:bg-[#0891b2] transition-colors"
-          >
-            <RotateCcw className="w-4 h-4" />
-            <span>Reload Application</span>
-          </button>
-        </div>
+          {/* Retry Action */}
+          <div className="pt-2 flex justify-center">
+            <button
+              type="button"
+              onClick={() => reset()}
+              className="px-5 py-2.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-semibold rounded-xl transition-all shadow-sm flex items-center justify-center space-x-2 cursor-pointer focus:outline-none focus:ring-2 focus:ring-cyan-400/50"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reload Application</span>
+            </button>
+          </div>
+        </main>
       </body>
     </html>
   );

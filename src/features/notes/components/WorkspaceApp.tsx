@@ -80,6 +80,7 @@ function WorkspaceAppContent({
     clearCachedNotes();
     setSessionExpired(true);
   }, [clearCachedNotes]);
+  
   const { broadcastExpired } = useIdleSession(onSessionExpired, user?.id);
 
   const saveDraftBeforeLeaving = useCallback(
@@ -102,6 +103,7 @@ function WorkspaceAppContent({
 
   const actions = useNoteActions({
     user,
+    notes,
     saveNote,
     archiveToggle,
     deleteNote,
@@ -135,13 +137,9 @@ function WorkspaceAppContent({
 
   const handleDeleteRequest = useCallback(
     (id: string) => {
-      if (!user) {
-        openAuthModal('login');
-        return;
-      }
       setNoteToDeleteId(id);
     },
-    [openAuthModal, setNoteToDeleteId, user]
+    [setNoteToDeleteId]
   );
 
   const handleSelectColorTheme = useCallback(

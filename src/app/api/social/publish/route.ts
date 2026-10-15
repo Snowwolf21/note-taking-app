@@ -11,6 +11,8 @@ import {
 } from '@/lib/social';
 import { getLinkedInApiVersion } from '@/lib/linkedin';
 import { checkRateLimit } from '@/lib/rate-limit';
+import { logger } from '@/lib/logger';
+import { createErrorResponse } from '@/lib/api-response';
 
 const PublishSchema = z.object({
   noteId: z.string().uuid(),
@@ -250,27 +252,30 @@ async function readProviderFailure(response: Response, provider: string): Promis
 }
 
 export async function POST(request: Request) {
+  const reqId = request.headers.get('x-request-id') || undefined;
+  const log = logger.child({ module: 'api/social/publish', requestId: reqId });
+
   if (!isSameOriginSocialRequest(request)) {
-    return NextResponse.json({ error: 'Cross-origin request rejected.' }, { status: 403 });
+    return createErrorResponse('Cross-origin request rejected.', 403, reqId);
   }
 
   const user = await getCurrentUser();
   if (!user) {
-    return NextResponse.json({ error: 'Sign in to publish to social networks.' }, { status: 401 });
+    return createErrorResponse('Sign in to publish to social networks.', 401, reqId);
   }
 
   let allowed: boolean;
   try {
     allowed = await checkRateLimit(`social-publish:${user.id}`, { limit: 5, windowMs: 60_000 });
   } catch (error) {
-    console.error('Could not verify social publishing rate limit:', error);
-    return NextResponse.json({ error: 'Publishing is unavailable because request protection could not be verified.' }, { status: 503 });
+    log.error('Could not verify social publishing rate limit', error);
+    return createErrorResponse('Publishing is unavailable because request protection could not be verified.', 503, reqId);
   }
   if (!allowed) {
-    return NextResponse.json(
-      { error: 'Too many publish attempts. Try again in a minute.' },
-      { status: 429, headers: { 'Retry-After': '60' } }
-    );
+    log.warn('Social publish rate limit triggered', { userId: user.id });
+    const res = createErrorResponse('Too many publish attempts. Try again in a minute.', 429, reqId);
+    res.headers.set('Retry-After', '60');
+    return res;
   }
 
   let body: unknown;
@@ -401,9 +406,11 @@ export async function POST(request: Request) {
     return NextResponse.json({
       success: results.every((result) => result.status === 'PUBLISHED'),
       results,
+    }, {
+      headers: reqId ? { 'x-request-id': reqId } : undefined,
     });
   } catch (error) {
-    console.error('Error publishing to social destinations:', error);
-    return NextResponse.json({ error: 'Could not process the social publishing request.' }, { status: 500 });
+    logger.error('Error publishing to social destinations', error, { requestId: reqId });
+    return createErrorResponse('Could not process the social publishing request.', 500, reqId);
   }
 }

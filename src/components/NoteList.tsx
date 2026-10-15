@@ -1,8 +1,10 @@
 'use client';
 
-import React, { useRef, useEffect, useState } from 'react';
-import { Search, Plus, Tag, Calendar, Archive, ArchiveRestore, Trash2, FileText, Menu, LoaderCircle } from 'lucide-react';
+import React, { useRef, useMemo } from 'react';
+import { Plus, Tag, Calendar, Archive, ArchiveRestore, Trash2, FileText, Menu, LoaderCircle } from 'lucide-react';
 import type { NotesView } from '@/store/useAppStore';
+import { SearchInput } from '@/components/ui/SearchInput';
+import { Button } from '@/components/ui/Button';
 
 export interface NoteItem {
   id: string;
@@ -17,6 +19,7 @@ export interface NoteItem {
 
 interface NoteListProps {
   notes: NoteItem[];
+  tags?: string[];
   isLoading: boolean;
   loadError: string | null;
   onRetryLoad: () => void;
@@ -40,6 +43,7 @@ interface NoteListProps {
 
 export function NoteList({
   notes,
+  tags,
   isLoading,
   loadError,
   onRetryLoad,
@@ -60,41 +64,13 @@ export function NoteList({
   isFetchingNextPage = false,
   onLoadMore,
 }: NoteListProps) {
-  const searchInputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const [localSearch, setLocalSearch] = useState(searchQuery);
 
   // Extract unique available tags for horizontal pill navigation
-  const availableTags = Array.from(
-    new Set(notes.flatMap((n) => (Array.isArray(n.tags) ? n.tags : [])))
+  const availableTags = useMemo(
+    () => tags ?? Array.from(new Set(notes.flatMap((n) => (Array.isArray(n.tags) ? n.tags : [])))),
+    [notes, tags]
   );
-
-  // Sync local search state when prop changes externally (e.g. cleared)
-  useEffect(() => {
-    setLocalSearch(searchQuery);
-  }, [searchQuery]);
-
-  // Debounce search input by 300ms before calling parent onSearchChange
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      if (localSearch !== searchQuery) {
-        onSearchChange(localSearch);
-      }
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [localSearch, searchQuery, onSearchChange]);
-
-  // Keyboard shortcut `/` to focus search
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === '/' && document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'TEXTAREA') {
-        e.preventDefault();
-        searchInputRef.current?.focus();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
 
   const scrollNoteIntoView = (noteId: string) => {
     requestAnimationFrame(() => {
@@ -157,89 +133,93 @@ export function NoteList({
       <div className="p-4 space-y-3 border-b border-(--border-color)">
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-2">
-            <button
+            <Button
+              variant="secondary"
+              size="icon-sm"
               onClick={onOpenMobileSidebar}
-              className="p-1.5 rounded-lg text-(--text-main) bg-(--bg-card) border border-(--border-color) hover:bg-(--bg-surface-hover) lg:hidden btn-interactive focus-ring shadow-xs flex items-center justify-center"
+              className="lg:hidden"
               aria-label="Open sidebar drawer"
               title="Open navigation menu"
             >
               <Menu className="w-5 h-5 text-(--primary)" />
-            </button>
+            </Button>
             <h2 className="text-xl font-bold text-(--text-main) capitalize">
               {activeView === 'drafts' ? 'Drafts' : activeView === 'archived' ? 'Archived Notes' : 'All Notes'}
             </h2>
           </div>
-          <button
+          <Button
+            variant="primary"
+            size="icon-md"
             onClick={onNewNote}
-            className="p-2 bg-(--primary) text-(--primary-contrast) rounded-xl hover:opacity-90 btn-interactive focus-ring shadow-sm"
             title="Create New Note (Cmd+N)"
             aria-label="Create New Note"
           >
             <Plus className="w-4 h-4" />
-          </button>
+          </Button>
         </div>
 
         {/* Real-time Search Input */}
-        <div className="relative">
-          <Search className="w-4 h-4 absolute left-3 top-3 text-(--text-muted) pointer-events-none" />
-          <input
-            ref={searchInputRef}
-            type="search"
-            placeholder="Search notes... (/)"
-            value={localSearch}
-            onChange={(e) => setLocalSearch(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowDown') {
-                e.preventDefault();
-                if (notes.length > 0) {
-                  const targetId = selectedNoteId || notes[0].id;
-                  onSelectNote(targetId);
-                  scrollNoteIntoView(targetId);
-                }
-              } else if (e.key === 'Escape') {
-                e.preventDefault();
-                if (localSearch) {
-                  setLocalSearch('');
-                  onSearchChange('');
-                } else {
-                  searchInputRef.current?.blur();
-                  if (selectedNoteId) {
-                    scrollNoteIntoView(selectedNoteId);
-                  }
-                }
-              }
-            }}
-            className="w-full pl-9 pr-8 py-2 text-sm bg-(--bg-card) border border-(--border-color) rounded-xl text-(--text-main) placeholder-(--text-muted) focus-ring"
-            aria-label="Search notes by title, tag, or content"
-          />
-        </div>
+        <SearchInput
+          value={searchQuery}
+          onChange={onSearchChange}
+          placeholder="Search notes... (/)"
+          aria-label="Search notes by title, tag, or content"
+          onNavigateDown={() => {
+            if (notes.length > 0) {
+              const targetId = selectedNoteId || notes[0].id;
+              onSelectNote(targetId);
+              scrollNoteIntoView(targetId);
+            }
+          }}
+          onEscape={() => {
+            if (selectedNoteId) {
+              scrollNoteIntoView(selectedNoteId);
+            }
+          }}
+        />
 
-        {/* Horizontal Scrollable Tag Pills Bar */}
+        {/* Horizontal Scrollable Tag Pills Bar with scroll fade indicators */}
         {availableTags.length > 0 && (
-          <div className="flex items-center space-x-1.5 overflow-x-auto pb-1 scrollbar-none scroll-smooth">
-            <button
-              onClick={onClearTag}
-              className={`px-2.5 py-1 text-xs font-semibold rounded-lg shrink-0 btn-interactive focus-ring transition-colors ${
-                activeTag === null
-                  ? 'bg-(--primary) text-(--primary-contrast) shadow-xs'
-                  : 'bg-(--bg-card) text-(--text-muted) border border-(--border-color) hover:text-(--text-main)'
-              }`}
-            >
-              #All
-            </button>
-            {availableTags.map((tag) => (
+          <div className="relative group">
+            <div className="flex items-center space-x-1.5 overflow-x-auto pb-1 scrollbar-none scroll-smooth px-0.5">
               <button
-                key={tag}
-                onClick={() => (onSelectTag ? onSelectTag(tag) : null)}
+                onClick={onClearTag}
                 className={`px-2.5 py-1 text-xs font-semibold rounded-lg shrink-0 btn-interactive focus-ring transition-colors ${
-                  activeTag === tag
+                  activeTag === null
                     ? 'bg-(--primary) text-(--primary-contrast) shadow-xs'
                     : 'bg-(--bg-card) text-(--text-muted) border border-(--border-color) hover:text-(--text-main)'
                 }`}
               >
-                #{tag}
+                #All
               </button>
-            ))}
+              {availableTags.map((tag) => (
+                <button
+                  key={tag}
+                  onClick={() => (onSelectTag ? onSelectTag(tag) : null)}
+                  className={`px-2.5 py-1 text-xs font-semibold rounded-lg shrink-0 btn-interactive focus-ring transition-colors ${
+                    activeTag === tag
+                      ? 'bg-(--primary) text-(--primary-contrast) shadow-xs'
+                      : 'bg-(--bg-card) text-(--text-muted) border border-(--border-color) hover:text-(--text-main)'
+                  }`}
+                >
+                  #{tag}
+                </button>
+              ))}
+            </div>
+
+            {/* Subtle Gradient Indicators for Horizontal Overflow */}
+            {availableTags.length > 4 && (
+              <>
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-0 top-0 bottom-1 w-3 bg-gradient-to-r from-(--bg-surface) to-transparent opacity-0 group-hover:opacity-100 transition-opacity"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-0 top-0 bottom-1 w-4 bg-gradient-to-l from-(--bg-surface) to-transparent opacity-75 group-hover:opacity-100 transition-opacity"
+                />
+              </>
+            )}
           </div>
         )}
 
@@ -407,21 +387,16 @@ export function NoteList({
 
         {hasNextPage && (
           <div className="p-4 text-center">
-            <button
+            <Button
+              variant="secondary"
+              size="sm"
               onClick={onLoadMore}
-              disabled={isFetchingNextPage}
-              className="px-4 py-2.5 text-xs font-semibold rounded-xl border border-(--border-color) bg-(--bg-surface) text-(--text-main) hover:bg-(--border-color)/30 focus-ring transition-colors flex items-center justify-center gap-2 mx-auto disabled:opacity-50"
+              isLoading={isFetchingNextPage}
+              className="mx-auto"
               aria-label="Load more notes"
             >
-              {isFetchingNextPage ? (
-                <>
-                  <LoaderCircle className="w-3.5 h-3.5 animate-spin text-(--primary)" />
-                  <span>Loading more notes...</span>
-                </>
-              ) : (
-                <span>Load more notes</span>
-              )}
-            </button>
+              Load more notes
+            </Button>
           </div>
         )}
       </div>

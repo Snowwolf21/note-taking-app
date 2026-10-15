@@ -86,12 +86,12 @@ export function LandingPage({ onExplore, onSignIn, onRegister }: LandingPageProp
       </header>
 
       <section className="mx-auto grid w-full max-w-7xl items-center gap-14 px-5 pb-20 pt-12 sm:px-8 sm:pt-16 lg:grid-cols-[1.02fr_0.98fr] lg:gap-12 lg:px-12 lg:pb-28 lg:pt-20">
-        <div className="motion-fade-up max-w-2xl">
-          <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-(--primary)/20 bg-(--primary)/8 px-3 py-1.5 text-xs font-semibold text-(--primary)">
+        <div className="motion-fade-up flex flex-col justify-center md:items-center lg:items-start max-w-2xl">
+          <div className="w-65 mb-6 inline-flex items-center gap-2 rounded-full border border-(--primary)/20 bg-(--primary)/8 px-3 py-1.5 text-xs font-semibold text-(--primary)">
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
             Make room for your next good idea
           </div>
-          <h1 className="text-balance text-4xl font-semibold leading-[1.08] tracking-tight sm:text-5xl lg:text-6xl">
+          <h1 className="text-balance text-center lg:text-left text-5xl font-semibold leading-[1.08] tracking-tight lg:text-6xl">
             Your thoughts deserve a place to <span className="text-(--primary)">take shape.</span>
           </h1>
           <p className="mt-6 max-w-xl text-pretty text-base leading-7 text-(--text-muted) sm:text-lg sm:leading-8">
@@ -104,7 +104,7 @@ export function LandingPage({ onExplore, onSignIn, onRegister }: LandingPageProp
               onClick={onRegister}
               className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-(--primary) px-5 py-3 text-sm font-bold text-(--primary-contrast) shadow-xl transition hover:-translate-y-0.5 hover:bg-(--primary-hover) focus-ring"
             >
-              Create your free account
+              Create account
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </button>
             <button

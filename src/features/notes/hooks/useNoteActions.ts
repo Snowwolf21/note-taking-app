@@ -3,7 +3,7 @@
 import { useCallback, useState } from 'react';
 import { useAppStore, type AuthUser } from '@/store/useAppStore';
 import type { NoteItem } from '@/components/NoteList';
-import { saveGuestSavedNote } from '@/lib/guest-notes';
+import { saveGuestSavedNote, deleteGuestSavedNote } from '@/lib/guest-notes';
 import { toast } from '@/store/useToastStore';
 
 interface NotePayload {
@@ -17,6 +17,7 @@ interface NotePayload {
 
 interface UseNoteActionsOptions {
   user: AuthUser | null;
+  notes?: NoteItem[];
   saveNote: (payload: NotePayload) => Promise<NoteItem>;
   archiveToggle: (input: { id: string; isArchived: boolean }) => Promise<void>;
   deleteNote: (id: string) => Promise<void>;
@@ -28,6 +29,7 @@ interface UseNoteActionsOptions {
 
 export function useNoteActions({
   user,
+  notes = [],
   saveNote,
   archiveToggle,
   deleteNote,
@@ -48,22 +50,19 @@ export function useNoteActions({
   const [logoutError, setLogoutError] = useState<string | null>(null);
 
   const handleSaveNote = useCallback(async (noteData: NotePayload & { isDraft: false }) => {
+    const saved = await saveNote(noteData);
+
     if (!user) {
       saveGuestSavedNote({
-        id: noteData.id,
-        title: noteData.title,
-        content: noteData.content,
-        tags: noteData.tags,
-        isArchived: noteData.isArchived,
+        id: saved.id,
+        title: saved.title,
+        content: saved.content,
+        tags: saved.tags,
+        isArchived: saved.isArchived,
       });
-      toast.success('Saved locally! Create a free account to sync across devices.');
-      setActiveView(noteData.isArchived ? 'archived' : 'all');
-      setActiveTag(null);
-      setSearchQuery('');
-      setIsNewNoteMode(false);
-      return;
+      toast.success('Saved! Create a free account to sync across devices.');
     }
-    await saveNote(noteData);
+
     setActiveView(noteData.isArchived ? 'archived' : 'all');
     setActiveTag(null);
     setSearchQuery('');
@@ -87,12 +86,8 @@ export function useNoteActions({
   }, [setActiveTag, setActiveView, setIsNewNoteMode, setSearchQuery, setSelectedNoteId]);
 
   const handleArchiveToggle = useCallback(async (id: string, currentArchived: boolean) => {
-    if (!user) {
-      openAuthModal('login');
-      return;
-    }
     await archiveToggle({ id, isArchived: !currentArchived });
-  }, [archiveToggle, openAuthModal, user]);
+  }, [archiveToggle]);
 
   const handlePublishToSocial = useCallback(async (noteId: string, accountIds: string[]) => {
     if (!user) {
@@ -119,14 +114,56 @@ export function useNoteActions({
 
   const handleDeleteConfirm = useCallback(async () => {
     if (!noteToDeleteId) return;
-    if (!user) {
-      openAuthModal('login');
-      return;
+
+    // Find the note to prepare undo backup
+    const targetNote = notes.find((n) => n.id === noteToDeleteId);
+    const noteBackup = targetNote
+      ? {
+          title: targetNote.title,
+          content: targetNote.content,
+          tags: Array.isArray(targetNote.tags) ? targetNote.tags : [],
+          isArchived: targetNote.isArchived ?? false,
+          isDraft: targetNote.isDraft ?? false,
+        }
+      : null;
+
+    try {
+      await deleteNote(noteToDeleteId);
+      if (!user) {
+        deleteGuestSavedNote(noteToDeleteId);
+      }
+      if (selectedNoteId === noteToDeleteId) setSelectedNoteId(null);
+      setNoteToDeleteId(null);
+
+      if (noteBackup) {
+        toast.info('Note deleted', 5000, {
+          label: 'Undo',
+          onClick: async () => {
+            try {
+              const restored = await saveNote({
+                title: noteBackup.title,
+                content: noteBackup.content,
+                tags: noteBackup.tags,
+                isArchived: noteBackup.isArchived,
+                isDraft: noteBackup.isDraft,
+              });
+              if (!user) {
+                saveGuestSavedNote(restored);
+              }
+              setSelectedNoteId(restored.id);
+              toast.success('Note restored');
+            } catch {
+              toast.error('Could not restore note');
+            }
+          },
+        });
+      } else {
+        toast.info('Note deleted');
+      }
+    } catch {
+      toast.error('Could not delete note');
     }
-    await deleteNote(noteToDeleteId);
-    if (selectedNoteId === noteToDeleteId) setSelectedNoteId(null);
-    setNoteToDeleteId(null);
-  }, [deleteNote, noteToDeleteId, openAuthModal, selectedNoteId, setNoteToDeleteId, setSelectedNoteId, user]);
+  }, [deleteNote, noteToDeleteId, notes, saveNote, selectedNoteId, setNoteToDeleteId, setSelectedNoteId, user]);
 
   const handleLogout = useCallback(async () => {
     if (!(await saveDraftBeforeLeaving())) return;

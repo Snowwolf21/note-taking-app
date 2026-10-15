@@ -132,6 +132,7 @@ export function WorkspaceShell({
       {!isZenMode && (
         <NoteList
           notes={notes}
+          tags={uniqueTags}
           isLoading={notesLoading}
           loadError={notesError}
           onRetryLoad={() => { void retryFetch(); }}

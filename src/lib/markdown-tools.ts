@@ -34,97 +34,306 @@ export function calculateReadingMetrics(content: string): ReadingMetrics {
 
 /**
  * Applies Markdown formatting to a HTMLTextAreaElement while preserving selection and cursor position.
+ * Intelligently toggles formatting on/off to avoid nesting or iterating asterisks and hash signs.
  * Returns the updated full text content.
  */
+
 export function applyMarkdownAction(
   textarea: HTMLTextAreaElement,
   action: MarkdownAction
 ): string {
+  const text = textarea.value;
   const start = textarea.selectionStart;
   const end = textarea.selectionEnd;
-  const text = textarea.value;
-  const selectedText = text.substring(start, end);
+  const selectedText = text.slice(start, end);
 
-  let replacement = '';
-  let cursorOffset = 0;
+  let replaceStart = start;
+  let replaceEnd = end;
+  let replacement = "";
+  let cursorStart = start;
+  let cursorEnd = end;
+
+  // Find the complete line or lines affected by a block action.
+  const getLineRange = () => {
+    const lineStart = text.lastIndexOf("\n", start - 1) + 1;
+
+    let lineEnd =
+      text.indexOf("\n", end > start ? end - 1 : start);
+
+    if (lineEnd === -1) {
+      lineEnd = text.length;
+    }
+
+    return { lineStart, lineEnd };
+  };
+
+  const replaceSelectedLines = (
+    transform: (line: string) => string
+  ) => {
+    const { lineStart, lineEnd } = getLineRange();
+    const lines = text.slice(lineStart, lineEnd).split("\n");
+
+    replaceStart = lineStart;
+    replaceEnd = lineEnd;
+
+    replacement = lines.map(transform).join("\n");
+
+    cursorStart = replaceStart + replacement.length;
+    cursorEnd = cursorStart;
+  };
 
   switch (action) {
-    case 'bold': {
-      const placeholder = selectedText || 'bold text';
-      replacement = `**${placeholder}**`;
-      cursorOffset = selectedText ? replacement.length : 2 + placeholder.length;
-      break;
-    }
-    case 'italic': {
-      const placeholder = selectedText || 'italic text';
-      replacement = `*${placeholder}*`;
-      cursorOffset = selectedText ? replacement.length : 1 + placeholder.length;
-      break;
-    }
-    case 'h1': {
-      replacement = selectedText ? `# ${selectedText}` : '# Heading 1\n';
-      cursorOffset = replacement.length;
-      break;
-    }
-    case 'h2': {
-      replacement = selectedText ? `## ${selectedText}` : '## Heading 2\n';
-      cursorOffset = replacement.length;
-      break;
-    }
-    case 'h3': {
-      replacement = selectedText ? `### ${selectedText}` : '### Heading 3\n';
-      cursorOffset = replacement.length;
-      break;
-    }
-    case 'bullet': {
-      const placeholder = selectedText || 'List item';
-      replacement = `- ${placeholder}\n`;
-      cursorOffset = replacement.length;
-      break;
-    }
-    case 'check': {
-      const placeholder = selectedText || 'Task item';
-      replacement = `- [ ] ${placeholder}\n`;
-      cursorOffset = replacement.length;
-      break;
-    }
-    case 'quote': {
-      const placeholder = selectedText || 'Blockquote';
-      replacement = `> ${placeholder}\n`;
-      cursorOffset = replacement.length;
-      break;
-    }
-    case 'code': {
-      if (selectedText.includes('\n')) {
-        replacement = `\`\`\`\n${selectedText || '// code here'}\n\`\`\`\n`;
+    case "bold": {
+      // Remove existing bold markers from the selected text.
+      if (
+        selectedText.startsWith("**") &&
+        selectedText.endsWith("**") &&
+        selectedText.length >= 4
+      ) {
+        replacement = selectedText.slice(2, -2);
+        cursorStart = start;
+        cursorEnd = start + replacement.length;
+      } else if (
+        start >= 2 &&
+        text.slice(start - 2, start) === "**" &&
+        text.slice(end, end + 2) === "**"
+      ) {
+        replaceStart = start - 2;
+        replaceEnd = end + 2;
+        replacement = selectedText;
+        cursorStart = replaceStart;
+        cursorEnd = cursorStart + replacement.length;
       } else {
-        const placeholder = selectedText || 'code';
-        replacement = `\`${placeholder}\``;
+        const placeholder = selectedText || "bold text";
+        replacement = `**${placeholder}**`;
+
+        cursorStart = start + 2;
+        cursorEnd = cursorStart + placeholder.length;
       }
-      cursorOffset = replacement.length;
       break;
     }
-    case 'link': {
-      const label = selectedText || 'link text';
-      replacement = `[${label}](https://example.com)`;
-      cursorOffset = replacement.length;
+
+    case "italic": {
+      const isWrappedInSingleAsterisks =
+        selectedText.length >= 3 &&
+        selectedText.startsWith("*") &&
+        selectedText.endsWith("*") &&
+        !selectedText.startsWith("**") &&
+        !selectedText.endsWith("**");
+
+      if (isWrappedInSingleAsterisks) {
+        replacement = selectedText.slice(1, -1);
+        cursorStart = start;
+        cursorEnd = start + replacement.length;
+      } else if (
+        start >= 1 &&
+        end < text.length &&
+        text[start - 1] === "*" &&
+        text[start - 2] !== "*" &&
+        text[end] === "*" &&
+        text[end + 1] !== "*"
+      ) {
+        replaceStart = start - 1;
+        replaceEnd = end + 1;
+        replacement = selectedText;
+        cursorStart = replaceStart;
+        cursorEnd = cursorStart + replacement.length;
+      } else {
+        const placeholder = selectedText || "italic text";
+        replacement = `*${placeholder}*`;
+
+        cursorStart = start + 1;
+        cursorEnd = cursorStart + placeholder.length;
+      }
+      break;
+    }
+
+    case "code": {
+      const isFencedBlock =
+        selectedText.startsWith("```\n") &&
+        selectedText.endsWith("\n```");
+
+      const isInlineCode =
+        selectedText.length >= 2 &&
+        selectedText.startsWith("`") &&
+        selectedText.endsWith("`") &&
+        !selectedText.startsWith("```");
+
+      if (isFencedBlock) {
+        replacement = selectedText.slice(4, -4);
+        cursorStart = start;
+        cursorEnd = start + replacement.length;
+      } else if (isInlineCode) {
+        replacement = selectedText.slice(1, -1);
+        cursorStart = start;
+        cursorEnd = start + replacement.length;
+      } else if (
+        start >= 1 &&
+        text[start - 1] === "`" &&
+        text[end] === "`"
+      ) {
+        replaceStart = start - 1;
+        replaceEnd = end + 1;
+        replacement = selectedText;
+        cursorStart = replaceStart;
+        cursorEnd = cursorStart + replacement.length;
+      } else if (selectedText.includes("\n")) {
+        const placeholder = selectedText || "code here";
+        replacement = `\`\`\`\n${placeholder}\n\`\`\``;
+
+        cursorStart = start + 4;
+        cursorEnd = cursorStart + placeholder.length;
+      } else {
+        const placeholder = selectedText || "code";
+        replacement = `\`${placeholder}\``;
+
+        cursorStart = start + 1;
+        cursorEnd = cursorStart + placeholder.length;
+      }
+      break;
+    }
+
+    case "h1":
+    case "h2":
+    case "h3": {
+      const targetPrefix =
+        action === "h1" ? "# " :
+        action === "h2" ? "## " : "### ";
+
+      replaceSelectedLines((line) => {
+        const headingMatch = line.match(/^#{1,6}\s+/);
+
+        if (headingMatch) {
+          const content = line.slice(headingMatch[0].length);
+
+          return headingMatch[0] === targetPrefix
+            ? content
+            : `${targetPrefix}${content}`;
+        }
+
+        return `${targetPrefix}${line || (
+          action === "h1" ? "Heading 1" :
+          action === "h2" ? "Heading 2" : "Heading 3"
+        )}`;
+      });
+      break;
+    }
+
+    case "bullet": {
+      replaceSelectedLines((line) => {
+        if (/^- \[[ xX]\] /.test(line)) {
+          // Convert a task item into a regular bullet.
+          return `- ${line.slice(6)}`;
+        }
+
+        if (line.startsWith("- ")) {
+          // Toggle off an existing bullet.
+          return line.slice(2);
+        }
+
+        return `- ${line || "List item"}`;
+      });
+      break;
+    }
+
+    case "check": {
+      replaceSelectedLines((line) => {
+        if (/^- \[[ xX]\] /.test(line)) {
+          // Toggle off an existing checklist marker.
+          return line.slice(6);
+        }
+
+        if (line.startsWith("- ")) {
+          // Convert a regular bullet into a task.
+          return `- [ ] ${line.slice(2)}`;
+        }
+
+        return `- [ ] ${line || "Task item"}`;
+      });
+      break;
+    }
+
+    case "quote": {
+      replaceSelectedLines((line) => {
+        if (line.startsWith("> ")) {
+          return line.slice(2);
+        }
+
+        return `> ${line || "Blockquote"}`;
+      });
+      break;
+    }
+
+    case "link": {
+      const label = selectedText || "link text";
+      const url = "https://example.com";
+
+      replacement = `[${label}](${url})`;
+
+      // Select the URL so the user can replace it immediately.
+      cursorStart = start + label.length + 3;
+      cursorEnd = cursorStart + url.length;
       break;
     }
   }
 
-  const newText = text.substring(0, start) + replacement + text.substring(end);
+  const newText =
+    text.slice(0, replaceStart) +
+    replacement +
+    text.slice(replaceEnd);
 
-  // Update textarea value directly and trigger React input event
+  // Keep the selection inside the new content.
+  cursorStart = Math.min(cursorStart, newText.length);
+  cursorEnd = Math.min(cursorEnd, newText.length);
+
   textarea.value = newText;
-  textarea.setSelectionRange(start + cursorOffset, start + cursorOffset);
   textarea.focus();
-
-  // Dispatch synthetic event so React state listener updates
-  const event = new Event('input', { bubbles: true });
-  textarea.dispatchEvent(event);
+  textarea.setSelectionRange(cursorStart, cursorEnd);
 
   return newText;
 }
+
+/**
+ * Inserts text at the current cursor position in a textarea, replacing any selected text.
+ * Automatically adds a leading space if inserted after a non-whitespace character without double-spacing.
+ * Preserves focus and sets the cursor position immediately after the inserted text.
+ * Returns the updated full text content.
+ */
+export function insertTextAtCursor(
+  textarea: HTMLTextAreaElement,
+  textToInsert: string
+): string {
+  const text = textarea.value;
+  const start = textarea.selectionStart ?? text.length;
+  const end = textarea.selectionEnd ?? text.length;
+
+  const shouldPrefixSpace =
+    start > 0 &&
+    !/\s/.test(text.charAt(start - 1)) &&
+    !textToInsert.startsWith(' ');
+
+  const formattedText = shouldPrefixSpace ? ` ${textToInsert}` : textToInsert;
+  const newText = text.slice(0, start) + formattedText + text.slice(end);
+  const newCursorPos = start + formattedText.length;
+
+  textarea.value = newText;
+  if (typeof textarea.focus === 'function') {
+    textarea.focus();
+  }
+  if (typeof textarea.setSelectionRange === 'function') {
+    textarea.setSelectionRange(newCursorPos, newCursorPos);
+  }
+  if (typeof textarea.dispatchEvent === 'function' && typeof Event !== 'undefined') {
+    try {
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    } catch {
+      // Ignore in non-DOM/test environments if Event constructor varies
+    }
+  }
+
+  return newText;
+}
+
 
 /**
  * Downloads a note as a file (.md or .txt).

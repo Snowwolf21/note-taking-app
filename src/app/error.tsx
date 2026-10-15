@@ -2,9 +2,9 @@
 
 import React, { useEffect } from 'react';
 import Link from 'next/link';
-import { AlertCircle, RotateCcw, Home } from 'lucide-react';
+import { RotateCcw, ArrowLeft, AlertCircle } from 'lucide-react';
 
-export default function ErrorBoundary({
+export default function RouteError({
   error,
   reset,
 }: {
@@ -12,46 +12,53 @@ export default function ErrorBoundary({
   reset: () => void;
 }) {
   useEffect(() => {
-    console.error('Unhandled route error in Inkwell:', error);
+    // Keep error logging clean and unobtrusive
+    console.error('Inkwell route error:', error);
   }, [error]);
 
   return (
-    <div className="min-h-screen w-full flex items-center justify-center p-6 bg-(--bg-main) text-(--text-main)">
-      <div className="max-w-md w-full bg-(--bg-surface) border border-(--border-color) rounded-2xl p-6 sm:p-8 shadow-2xl space-y-6 text-center">
-        <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-center text-rose-400">
-          <AlertCircle className="w-7 h-7" />
+    <main
+      className="min-h-dvh w-full flex items-center justify-center p-6 bg-(--bg-main) text-(--text-main)"
+      style={{ fontFamily: 'var(--font-family-active, inherit)' }}
+      role="alert"
+      aria-live="assertive"
+    >
+      <div className="max-w-md w-full text-center space-y-6">
+        {/* Minimalist Icon Indicator */}
+        <div className="mx-auto w-12 h-12 rounded-2xl bg-(--bg-card) border border-(--border-color) flex items-center justify-center text-(--text-muted) shadow-xs">
+          <AlertCircle className="w-5 h-5 text-(--text-muted)" />
         </div>
 
+        {/* Clean Typography */}
         <div className="space-y-2">
-          <h1 className="text-xl font-bold text-(--text-main)">Something went wrong</h1>
-          <p className="text-xs text-(--text-muted) leading-relaxed">
-            Inkwell encountered an unexpected error while loading this page. Your notes and drafts remain safe in storage.
+          <h1 className="text-2xl font-bold tracking-tight text-(--text-main)">
+            Something interrupted Inkwell
+          </h1>
+          <p className="text-sm text-(--text-muted) leading-relaxed max-w-sm mx-auto">
+            An unexpected error occurred while loading this view. Your saved notes and offline drafts remain safe.
           </p>
         </div>
 
-        {error.message && (
-          <div className="p-3 bg-(--bg-main) rounded-xl border border-(--border-color) text-[11px] text-(--text-muted) font-mono text-left max-h-24 overflow-y-auto">
-            {error.message}
-          </div>
-        )}
-
-        <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+        {/* Actions */}
+        <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
           <button
+            type="button"
             onClick={() => reset()}
-            className="flex-1 py-2.5 px-4 bg-(--primary) text-(--primary-contrast) text-xs font-bold rounded-xl btn-interactive focus-ring flex items-center justify-center space-x-2"
+            className="w-full sm:w-auto px-5 py-2.5 bg-(--primary) text-(--primary-contrast) text-xs font-semibold rounded-xl btn-interactive focus-ring shadow-sm flex items-center justify-center space-x-2 cursor-pointer"
           >
-            <RotateCcw className="w-4 h-4" />
+            <RotateCcw className="w-3.5 h-3.5" />
             <span>Try Again</span>
           </button>
+
           <Link
             href="/notes"
-            className="flex-1 py-2.5 px-4 bg-(--bg-surface-hover) hover:bg-(--border-color) text-(--text-main) text-xs font-semibold rounded-xl transition-colors flex items-center justify-center space-x-2"
+            className="w-full sm:w-auto px-5 py-2.5 bg-(--bg-card) border border-(--border-color) hover:text-(--text-main) text-(--text-muted) text-xs font-semibold rounded-xl btn-interactive focus-ring transition-colors flex items-center justify-center space-x-1.5"
           >
-            <Home className="w-4 h-4" />
-            <span>Back to Notes</span>
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Return to Notes</span>
           </Link>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

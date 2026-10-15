@@ -1,5 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { hashPassword, verifyPassword, signToken, verifyToken } from './auth';
+import {
+  hashPassword,
+  verifyPassword,
+  signToken,
+  verifyToken,
+  revokeAllUserSessions,
+  revokeOtherUserSessions,
+} from './auth';
 
 vi.mock('@/lib/db', () => ({
   db: {
@@ -85,6 +92,27 @@ describe('Auth Utilities', () => {
     it('returns null for empty or malformed token strings', async () => {
       expect(await verifyToken('')).toBeNull();
       expect(await verifyToken('not.a.token')).toBeNull();
+    });
+  });
+
+  describe('Session Invalidation', () => {
+    it('revokes all sessions for a user', async () => {
+      const { db } = await import('@/lib/db');
+      await revokeAllUserSessions('user-to-revoke-123');
+      expect(db.authSession.deleteMany).toHaveBeenCalledWith({
+        where: { userId: 'user-to-revoke-123' },
+      });
+    });
+
+    it('revokes other sessions while preserving current session', async () => {
+      const { db } = await import('@/lib/db');
+      await revokeOtherUserSessions('user-to-revoke-123', 'current-active-session-id');
+      expect(db.authSession.deleteMany).toHaveBeenCalledWith({
+        where: {
+          userId: 'user-to-revoke-123',
+          id: { not: 'current-active-session-id' },
+        },
+      });
     });
   });
 });

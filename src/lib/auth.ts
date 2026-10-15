@@ -4,6 +4,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { db } from './db';
 import { SESSION_IDLE_TIMEOUT_MS } from './session-constants';
+import { logger } from './logger';
 
 const jwtSecretEnv = process.env.JWT_SECRET;
 if (!jwtSecretEnv) {
@@ -100,6 +101,30 @@ export async function setAuthCookie(token: string) {
   });
 }
 
+export async function getCurrentSessionId(): Promise<string | null> {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(TOKEN_COOKIE_NAME)?.value;
+  const payload = token ? await verifyToken(token) : null;
+  return payload?.sessionId ?? null;
+}
+
+export async function revokeAllUserSessions(userId: string): Promise<void> {
+  await db.authSession.deleteMany({ where: { userId } });
+}
+
+export async function revokeOtherUserSessions(userId: string, exceptSessionId?: string): Promise<void> {
+  if (exceptSessionId) {
+    await db.authSession.deleteMany({
+      where: {
+        userId,
+        id: { not: exceptSessionId },
+      },
+    });
+  } else {
+    await revokeAllUserSessions(userId);
+  }
+}
+
 export async function revokeCurrentAuthSession() {
   const cookieStore = await cookies();
   const token = cookieStore.get(TOKEN_COOKIE_NAME)?.value;
@@ -145,13 +170,17 @@ export async function getCurrentUser(): Promise<UserSession | null> {
       return null;
     }
 
-    await db.authSession.update({
-      where: { id: session.id },
-      data: { lastActivityAt: now },
-    });
+    // Throttle activity updates to once every 5 minutes to avoid write-lock contention on reads
+    const SESSION_ACTIVITY_THROTTLE_MS = 5 * 60 * 1000;
+    if (now.getTime() - session.lastActivityAt.getTime() >= SESSION_ACTIVITY_THROTTLE_MS) {
+      await db.authSession.update({
+        where: { id: session.id },
+        data: { lastActivityAt: now },
+      });
+    }
     return session.user;
   } catch (error) {
-    console.error('Error fetching current user:', error);
+    logger.error('Error fetching current user', error, { module: 'auth' });
     return null;
   }
 }
