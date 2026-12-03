@@ -2,7 +2,13 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { hashPassword, signToken } from '@/lib/auth';
+import { hashPassword, createAuthSession } from '@/lib/auth';
+import {
+  TOKEN_COOKIE_NAME,
+  REFRESH_COOKIE_NAME,
+  ACCESS_TOKEN_MAX_AGE_SECONDS,
+  REFRESH_TOKEN_MAX_AGE_SECONDS,
+} from '@/lib/session-constants';
 
 export const AUTH_OAUTH_PROVIDERS = ['google', 'linkedin'] as const;
 export type AuthOAuthProvider = (typeof AUTH_OAUTH_PROVIDERS)[number];
@@ -288,14 +294,24 @@ export async function completeAuthOAuth(
     return account;
   });
 
-  const signedToken = await signToken({ userId: authenticatedUser.id, email: authenticatedUser.email });
+  const { accessToken, refreshToken } = await createAuthSession({
+    userId: authenticatedUser.id,
+    email: authenticatedUser.email,
+  });
   const response = redirectToApp(provider, 'success');
-  response.cookies.set('auth_token', signedToken, {
+  response.cookies.set(TOKEN_COOKIE_NAME, accessToken, {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
     path: '/',
-    maxAge: 30 * 24 * 60 * 60,
+    maxAge: ACCESS_TOKEN_MAX_AGE_SECONDS,
+  });
+  response.cookies.set(REFRESH_COOKIE_NAME, refreshToken, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: '/',
+    maxAge: REFRESH_TOKEN_MAX_AGE_SECONDS,
   });
   response.headers.set('Cache-Control', 'no-store');
   return response;

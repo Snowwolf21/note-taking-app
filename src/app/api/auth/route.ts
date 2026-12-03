@@ -8,12 +8,19 @@ import {
   verifyPassword,
   signToken,
   setAuthCookie,
+  createAuthSession,
+  setAuthCookies,
+  rotateRefreshToken,
   revokeCurrentAuthSession,
   getCurrentUser,
   getCurrentSessionId,
   revokeAllUserSessions,
   revokeOtherUserSessions,
 } from '@/lib/auth';
+import {
+  TOKEN_COOKIE_NAME,
+  REFRESH_COOKIE_NAME,
+} from '@/lib/session-constants';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
 import { INITIAL_DEMO_NOTES } from '@/lib/demo-notes';
 import { sendPasswordResetEmail } from '@/lib/email';
@@ -56,7 +63,10 @@ const UpdateSettingsSchema = z.object({
 
 export async function GET() {
   const cookieStore = await cookies();
-  const hadAuthCookie = Boolean(cookieStore.get('auth_token')?.value);
+  const hadAuthCookie = Boolean(
+    cookieStore.get(TOKEN_COOKIE_NAME)?.value ||
+    cookieStore.get(REFRESH_COOKIE_NAME)?.value
+  );
   const user = await getCurrentUser();
   if (!user) {
     return NextResponse.json({ user: null, sessionExpired: hadAuthCookie }, { status: 200 });
@@ -73,7 +83,7 @@ export async function POST(req: Request) {
     const { action } = body;
 
     // Rate-limit sensitive auth actions: max 10 requests per minute per IP
-    const sensitiveActions = ['login', 'register', 'forgot-password', 'reset-password'];
+    const sensitiveActions = ['login', 'register', 'forgot-password', 'reset-password', 'refresh'];
     if (sensitiveActions.includes(action)) {
       const ip = getClientIp(req);
       const allowed = await checkRateLimit(`${ip}:${action}`, { limit: 10, windowMs: 60_000 });
@@ -144,8 +154,8 @@ export async function POST(req: Request) {
         }
       }
 
-      const token = await signToken({ userId: user.id, email: user.email });
-      await setAuthCookie(token);
+      const { accessToken, refreshToken } = await createAuthSession({ userId: user.id, email: user.email });
+      await setAuthCookies(accessToken, refreshToken);
 
       return NextResponse.json({
         user: {
@@ -196,8 +206,8 @@ export async function POST(req: Request) {
         });
       }
 
-      const token = await signToken({ userId: user.id, email: user.email });
-      await setAuthCookie(token);
+      const { accessToken, refreshToken } = await createAuthSession({ userId: user.id, email: user.email });
+      await setAuthCookies(accessToken, refreshToken);
 
       return NextResponse.json({
         user: {
@@ -206,6 +216,35 @@ export async function POST(req: Request) {
           name: user.name,
           fontTheme: user.fontTheme,
           colorTheme: user.colorTheme,
+        },
+      });
+    }
+
+    // REFRESH TOKEN (Rotation & Reuse Detection)
+    if (action === 'refresh') {
+      const cookieStore = await cookies();
+      const token = cookieStore.get(REFRESH_COOKIE_NAME)?.value;
+      if (!token) {
+        return NextResponse.json({ error: 'Missing refresh token' }, { status: 401 });
+      }
+
+      const rotated = await rotateRefreshToken(token);
+      if (!rotated) {
+        return NextResponse.json(
+          { error: 'Invalid, expired, or reused refresh token' },
+          { status: 401 }
+        );
+      }
+
+      await setAuthCookies(rotated.accessToken, rotated.refreshToken);
+
+      return NextResponse.json({
+        user: {
+          id: rotated.user.id,
+          email: rotated.user.email,
+          name: rotated.user.name,
+          fontTheme: rotated.user.fontTheme,
+          colorTheme: rotated.user.colorTheme,
         },
       });
     }

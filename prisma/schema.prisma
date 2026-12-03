@@ -42,14 +42,29 @@ model OAuthIdentity {
 }
 
 model AuthSession {
-  id             String   @id
-  userId         String
-  lastActivityAt DateTime @default(now())
-  createdAt      DateTime @default(now())
-  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id               String   @id
+  userId           String
+  refreshTokenHash String?  @unique
+  familyId         String   @default(uuid())
+  lastActivityAt   DateTime @default(now())
+  createdAt        DateTime @default(now())
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([familyId])
   @@index([lastActivityAt])
+}
+
+model UsedRefreshToken {
+  id        String   @id @default(uuid())
+  tokenHash String   @unique
+  familyId  String
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([familyId])
+  @@index([userId])
 }
 
 model Note {

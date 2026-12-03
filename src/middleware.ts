@@ -98,7 +98,10 @@ export async function middleware(request: NextRequest) {
   const mutatingMethods = ['POST', 'PUT', 'PATCH', 'DELETE'];
 
   if (isNoteRoute && mutatingMethods.includes(method)) {
-    const hasSessionCookie = request.cookies.has('auth_token') || request.cookies.has('guest_token');
+    const hasSessionCookie =
+      request.cookies.has('auth_token') ||
+      request.cookies.has('refresh_token') ||
+      request.cookies.has('guest_token');
     const isBrowserSameOrigin = isSameOriginRequest(request);
 
     // If an Origin or Referer is present from a foreign origin, reject outright
