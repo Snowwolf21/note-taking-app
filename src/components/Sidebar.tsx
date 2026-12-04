@@ -5,6 +5,7 @@ import {
   FileText,
   Archive,
   FilePlus2,
+  Trash2,
   Tag as TagIcon,
   Plus,
   User,
@@ -13,9 +14,42 @@ import {
   Key,
   Settings,
   ChevronsUpDown,
+  type LucideIcon,
 } from 'lucide-react';
-import type { NotesView } from '@/store/useAppStore';
+import { buildNoteUrl, type NotesView } from '@/lib/note-url';
+import { AppLink } from '@/components/ui/AppLink';
+import { Button } from '@/components/ui/Button';
 import { useDialogFocus } from '@/hooks/useDialogFocus';
+
+const VIEWS: { view: NotesView; label: string; icon: LucideIcon }[] = [
+  { view: 'all', label: 'All Notes', icon: FileText },
+  { view: 'archived', label: 'Archived Notes', icon: Archive },
+  { view: 'drafts', label: 'Drafts', icon: FilePlus2 },
+  { view: 'trash', label: 'Trash', icon: Trash2 },
+];
+
+const navLinkClass = (isActive: boolean) =>
+  `flex min-h-11 w-full items-center justify-between rounded-xl border px-3 text-sm font-semibold btn-interactive focus-ring ${
+    isActive
+      ? 'border-(--primary)/30 bg-(--primary)/15 text-(--primary)'
+      : 'border-transparent text-(--text-muted) hover:bg-(--bg-surface-hover) hover:text-(--text-main)'
+  }`;
+
+function MenuItem({ icon: Icon, label, danger = false, onClick }: { icon: LucideIcon; label: string; danger?: boolean; onClick: () => void }) {
+  return (
+    <Button
+      role="menuitem"
+      variant="ghost"
+      size="sm"
+      fullWidth
+      onClick={onClick}
+      className={`justify-start ${danger ? 'text-(--danger-text) hover:text-(--danger-text)' : 'text-(--text-main)'}`}
+      leftIcon={<Icon className="h-4 w-4" aria-hidden="true" />}
+    >
+      {label}
+    </Button>
+  );
+}
 
 interface SidebarProps {
   activeView: NotesView;
@@ -23,6 +57,7 @@ interface SidebarProps {
   tags: string[];
   activeTag: string | null;
   onSelectTag: (tag: string | null) => void;
+  searchQuery: string;
   onNewNote: () => void;
   onOpenSettings: () => void;
   user: any;
@@ -30,7 +65,7 @@ interface SidebarProps {
   onLogout: () => void;
   logoutError: string | null;
   onExitGuest: () => void;
-  noteCounts: { all: number; archived: number; drafts: number; tagsMap: Record<string, number> };
+  noteCounts: { all: number; archived: number; drafts: number; trash: number; tagsMap: Record<string, number> };
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -41,6 +76,7 @@ export function Sidebar({
   tags,
   activeTag,
   onSelectTag,
+  searchQuery,
   onNewNote,
   onOpenSettings,
   user,
@@ -145,79 +181,45 @@ export function Sidebar({
           </div>
 
           {/* New Note CTA */}
-          <button
+          <Button
+            size="lg"
+            fullWidth
+            data-opens-editor
             onClick={() => {
               onNewNote();
               onCloseMobile();
             }}
-            className="w-full flex items-center justify-center space-x-2 py-3 px-4 bg-(--primary) text-(--primary-contrast) font-bold text-sm rounded-xl hover:opacity-90 btn-interactive focus-ring shadow-md"
+            className="text-sm"
             aria-label="Create New Note (Keyboard shortcut Command N)"
+            leftIcon={<Plus className="h-5 w-5" aria-hidden="true" />}
           >
-            <Plus className="w-5 h-5" />
-            <span>Create Note</span>
-          </button>
+            Create Note
+          </Button>
 
           {/* Primary View Filters */}
-          <nav className="space-y-1 flex flex-col items-center" aria-label="Main Views">
-            <button
-              onClick={() => {
-                onSelectView('all');
-                onCloseMobile();
-              }}
-              className={`w-54 flex items-center justify-between px-4 py-2.5 rounded-xl text-sm font-semibold btn-interactive focus-ring ${
-                activeView === 'all' && activeTag === null
-                  ? 'bg-(--primary)/15 text-(--primary) border border-(--primary)/30'
-                  : 'text-(--text-muted) hover:text-(--text-main) hover:bg-(--bg-surface-hover)'
-              }`}
-            >
-              <div className="flex items-center space-x-3">
-                <FileText className="w-4 h-4" />
-                <span>All Notes</span>
-              </div>
-              <span className="px-2 py-0.5 text-xs rounded-full bg-(--bg-card) border border-(--border-color)">
-                {noteCounts.all}
-              </span>
-            </button>
-
-            <button
-              onClick={() => {
-                onSelectView('archived');
-                onCloseMobile();
-              }}
-              className={`w-54 flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-semibold btn-interactive focus-ring ${
-                activeView === 'archived' && activeTag === null
-                  ? 'bg-(--primary)/15 text-(--primary) border border-(--primary)/30'
-                  : 'text-(--text-muted) hover:text-(--text-main) hover:bg-(--bg-surface-hover)'
-              }`}
-            >
-              <div className="flex items-center space-x-3">
-                <Archive className="w-4 h-4" />
-                <span>Archived Notes</span>
-              </div>
-              <span className="px-2 py-0.5 text-xs rounded-full bg-(--bg-card) border border-(--border-color)">
-                {noteCounts.archived}
-              </span>
-            </button>
-
-            <button
-              onClick={() => {
-                onSelectView('drafts');
-                onCloseMobile();
-              }}
-              className={`w-54 flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-semibold btn-interactive focus-ring ${
-                activeView === 'drafts' && activeTag === null
-                  ? 'bg-(--primary)/15 text-(--primary) border border-(--primary)/30'
-                  : 'text-(--text-muted) hover:text-(--text-main) hover:bg-(--bg-surface-hover)'
-              }`}
-            >
-              <div className="flex items-center space-x-3">
-                <FilePlus2 className="w-4 h-4" />
-                <span>Drafts</span>
-              </div>
-              <span className="px-2 py-0.5 text-xs rounded-full bg-(--bg-card) border border-(--border-color)">
-                {noteCounts.drafts}
-              </span>
-            </button>
+          <nav className="space-y-1 p-0.5" aria-label="Main Views">
+            {/* New notes are never drafts; that view stays for the ones people already have. */}
+            {VIEWS.filter(({ view }) => view !== 'drafts' || noteCounts.drafts > 0 || activeView === 'drafts').map(({ view, label, icon: Icon }) => {
+              const isActive = activeView === view && activeTag === null;
+              return (
+                <AppLink
+                  key={view}
+                  href={buildNoteUrl({ view, noteId: null, isNew: false, tag: null, search: '' })}
+                  onNavigate={() => {
+                    onSelectView(view);
+                    onCloseMobile();
+                  }}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={navLinkClass(isActive)}
+                >
+                  <span className="flex items-center gap-3">
+                    <Icon className="h-4 w-4" aria-hidden="true" />
+                    {label}
+                  </span>
+                  <span className="rounded-full border border-(--border-color) bg-(--bg-card) px-2 py-0.5 text-xs">{noteCounts[view]}</span>
+                </AppLink>
+              );
+            })}
           </nav>
               
           {/* Tags Navigation */}
@@ -238,23 +240,19 @@ export function Sidebar({
                   const isSelected = activeTag === tag;
                   const count = noteCounts.tagsMap[tag] || 0;
                   return (
-                    <button
+                    <AppLink
                       key={tag}
-                      onClick={() => {
+                      href={buildNoteUrl({ view: activeView, noteId: null, isNew: false, tag, search: searchQuery })}
+                      onNavigate={() => {
                         onSelectTag(tag);
                         onCloseMobile();
                       }}
-                      className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm btn-interactive focus-ring ${
-                        isSelected
-                          ? 'bg-(--primary)/20 text-(--primary) font-bold'
-                          : 'text-(--text-muted) hover:text-(--text-main) hover:bg-(--bg-surface-hover)'
-                      }`}
+                      aria-current={isSelected ? 'page' : undefined}
+                      className={navLinkClass(isSelected)}
                     >
                       <span className="truncate">#{tag}</span>
-                      <span className="text-xs px-1.5 py-0.5 rounded bg-(--bg-card) border border-(--border-color)">
-                        {count}
-                      </span>
-                    </button>
+                      <span className="rounded-full border border-(--border-color) bg-(--bg-card) px-2 py-0.5 text-xs">{count}</span>
+                    </AppLink>
                   );
                 })}
               </div>
@@ -284,7 +282,7 @@ export function Sidebar({
                           <p className="text-xs font-bold text-(--text-main) truncate">
                             {user.name || 'Signed In User'}
                           </p>
-                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 shrink-0">
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-(--success-text) border border-emerald-500/20 shrink-0">
                             Active
                           </span>
                         </div>
@@ -296,81 +294,29 @@ export function Sidebar({
                   <div className="h-px bg-(--border-color)/60 my-1" role="separator" />
 
                   {/* Settings Action */}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
+                  <MenuItem icon={Settings} label="Settings" onClick={() => {
                       setIsUserMenuOpen(false);
                       onOpenSettings();
                       onCloseMobile();
-                    }}
-                    className="w-full flex items-center space-x-2.5 px-3 py-2 text-xs font-medium text-(--text-main) hover:bg-(--bg-surface-hover) rounded-lg transition-colors text-left group"
-                  >
-                    <Settings className="w-4 h-4 text-(--text-muted) group-hover:text-(--text-main) transition-colors" />
-                    <span>Settings</span>
-                  </button>
+                    }} />
 
                   {/* Change Password Action */}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
+                  <MenuItem icon={Key} label="Change Password" onClick={() => {
                       setIsUserMenuOpen(false);
                       onOpenAuth('changePassword');
                       onCloseMobile();
-                    }}
-                    className="w-full flex items-center space-x-2.5 px-3 py-2 text-xs font-medium text-(--text-main) hover:bg-(--bg-surface-hover) rounded-lg transition-colors text-left group"
-                  >
-                    <Key className="w-4 h-4 text-(--text-muted) group-hover:text-(--text-main) transition-colors" />
-                    <span>Change Password</span>
-                  </button>
+                    }} />
 
                   <div className="h-px bg-(--border-color)/60 my-1" role="separator" />
 
                   {/* Sign out Action */}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
+                  <MenuItem icon={LogOut} label="Sign out" danger onClick={() => {
                       setIsUserMenuOpen(false);
                       onLogout();
-                    }}
-                    className="w-full flex items-center space-x-2.5 px-3 py-2 text-xs font-medium text-red-400 hover:text-red-300 hover:bg-red-500/10 rounded-lg transition-colors text-left group"
-                  >
-                    <LogOut className="w-4 h-4 text-red-400 group-hover:text-red-300 transition-colors" />
-                    <span>Sign out</span>
-                  </button>
+                    }} />
                 </div>
               )}
 
-              {/* User Trigger Button */}
-              <button
-                type="button"
-                onClick={() => setIsUserMenuOpen((prev) => !prev)}
-                className={`w-full flex items-center justify-between p-2 rounded-xl border transition-all text-left group focus-ring ${
-                  isUserMenuOpen
-                    ? 'bg-(--bg-surface-hover) border-(--primary)/40 ring-1 ring-(--primary)/30'
-                    : 'bg-(--bg-card) border-(--border-color) hover:bg-(--bg-surface-hover)'
-                }`}
-                aria-expanded={isUserMenuOpen}
-                aria-haspopup="menu"
-                aria-label="User profile and account options"
-              >
-                <div className="flex items-center space-x-2.5 overflow-hidden min-w-0">
-                  <div className="w-8 h-8 rounded-full bg-(--primary)/15 text-(--primary) flex items-center justify-center font-bold text-xs shrink-0 border border-(--primary)/20 group-hover:scale-105 transition-transform">
-                    {userInitials}
-                  </div>
-                  <div className="overflow-hidden min-w-0">
-                    <p className="text-xs font-bold text-(--text-main) truncate leading-tight">
-                      {user.name || 'Signed In User'}
-                    </p>
-                    <p className="text-[11px] text-(--text-muted) truncate leading-tight">
-                      {user.email}
-                    </p>
-                  </div>
-                </div>
-                <ChevronsUpDown className="w-4 h-4 text-(--text-muted) group-hover:text-(--text-main) shrink-0 ml-1.5 transition-colors" />
-              </button>
             </>
           ) : (
             <>
@@ -389,11 +335,11 @@ export function Sidebar({
                       <div className="overflow-hidden min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-1">
                           <p className="text-xs font-bold text-(--text-main) truncate">Guest Mode</p>
-                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-500/10 text-amber-500 border border-amber-500/20 shrink-0">
-                            Local Only
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-500/10 text-(--warning-text) border border-amber-500/20 shrink-0">
+                            Not synced
                           </span>
                         </div>
-                        <p className="text-[11px] text-(--text-muted) truncate">Cloud sync disabled</p>
+                        <p className="text-[11px] text-(--text-muted) truncate">Kept for this browser only</p>
                       </div>
                     </div>
                   </div>
@@ -401,86 +347,58 @@ export function Sidebar({
                   <div className="h-px bg-(--border-color)/60 my-1" role="separator" />
 
                   {/* Settings Action */}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
+                  <MenuItem icon={Settings} label="Settings" onClick={() => {
                       setIsUserMenuOpen(false);
                       onOpenSettings();
                       onCloseMobile();
-                    }}
-                    className="w-full flex items-center space-x-2.5 px-3 py-2 text-xs font-medium text-(--text-main) hover:bg-(--bg-surface-hover) rounded-lg transition-colors text-left group"
-                  >
-                    <Settings className="w-4 h-4 text-(--text-muted) group-hover:text-(--text-main) transition-colors" />
-                    <span>Settings</span>
-                  </button>
+                    }} />
 
                   {/* Sign In / Register Action */}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
+                  <MenuItem icon={User} label="Sign In / Create Account" onClick={() => {
                       setIsUserMenuOpen(false);
                       onOpenAuth('login');
                       onCloseMobile();
-                    }}
-                    className="w-full flex items-center space-x-2.5 px-3 py-2 text-xs font-semibold text-(--primary) hover:bg-(--primary)/10 rounded-lg transition-colors text-left group"
-                  >
-                    <User className="w-4 h-4 text-(--primary)" />
-                    <span>Sign In / Create Account</span>
-                  </button>
+                    }} />
 
                   <div className="h-px bg-(--border-color)/60 my-1" role="separator" />
 
                   {/* Exit Guest Mode Action */}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
+                  <MenuItem icon={LogOut} label="Exit Guest Mode" danger onClick={() => {
                       setIsUserMenuOpen(false);
                       onExitGuest();
-                    }}
-                    className="w-full flex items-center space-x-2.5 px-3 py-2 text-xs font-medium text-red-400 hover:text-red-300 hover:bg-red-500/10 rounded-lg transition-colors text-left group"
-                  >
-                    <LogOut className="w-4 h-4 text-red-400 group-hover:text-red-300 transition-colors" />
-                    <span>Exit Guest Mode</span>
-                  </button>
+                    }} />
                 </div>
               )}
 
-              {/* Guest Trigger Button */}
-              <button
-                type="button"
-                onClick={() => setIsUserMenuOpen((prev) => !prev)}
-                className={`w-full flex items-center justify-between p-2 rounded-xl border transition-all text-left group focus-ring ${
-                  isUserMenuOpen
-                    ? 'bg-(--bg-surface-hover) border-(--primary)/40 ring-1 ring-(--primary)/30'
-                    : 'bg-(--bg-card) border-(--border-color) hover:bg-(--bg-surface-hover)'
-                }`}
-                aria-expanded={isUserMenuOpen}
-                aria-haspopup="menu"
-                aria-label="Guest user menu and options"
-              >
-                <div className="flex items-center space-x-2.5 overflow-hidden min-w-0">
-                  <div className="w-8 h-8 rounded-full bg-(--bg-surface-hover) text-(--text-muted) flex items-center justify-center shrink-0 border border-(--border-color) group-hover:scale-105 transition-transform">
-                    <User className="w-4 h-4" />
-                  </div>
-                  <div className="overflow-hidden min-w-0">
-                    <p className="text-xs font-bold text-(--text-main) truncate leading-tight">
-                      Guest User
-                    </p>
-                    <p className="text-[11px] text-(--text-muted) truncate leading-tight">
-                      Cloud sync disabled
-                    </p>
-                  </div>
-                </div>
-                <ChevronsUpDown className="w-4 h-4 text-(--text-muted) group-hover:text-(--text-main) shrink-0 ml-1.5 transition-colors" />
-              </button>
             </>
           )}
 
+          <button
+            type="button"
+            onClick={() => setIsUserMenuOpen((prev) => !prev)}
+            className={`group flex min-h-11 w-full items-center justify-between rounded-xl border p-2 text-left transition-all focus-ring ${
+              isUserMenuOpen
+                ? 'bg-(--bg-surface-hover) border-(--primary)/40 ring-1 ring-(--primary)/30'
+                : 'bg-(--bg-card) border-(--border-color) hover:bg-(--bg-surface-hover)'
+            }`}
+            aria-expanded={isUserMenuOpen}
+            aria-haspopup="menu"
+            aria-label={user ? 'User profile and account options' : 'Guest user menu and options'}
+          >
+            <span className="flex min-w-0 items-center gap-2.5">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-(--border-color) bg-(--bg-surface) text-xs font-bold text-(--text-main)">
+                {user ? userInitials : <User className="h-4 w-4" aria-hidden="true" />}
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate text-xs font-bold leading-tight text-(--text-main)">{user ? user.name || 'Signed In User' : 'Guest User'}</span>
+                <span className="block truncate text-[11px] leading-tight text-(--text-muted)">{user ? user.email : 'Kept for this browser only'}</span>
+              </span>
+            </span>
+            <ChevronsUpDown className="ml-1.5 h-4 w-4 shrink-0 text-(--text-muted)" aria-hidden="true" />
+          </button>
+
           {logoutError && (
-            <p className="text-xs leading-relaxed text-red-400 px-1 pt-1" role="alert">
+            <p className="text-xs leading-relaxed text-(--danger-text) px-1 pt-1" role="alert">
               {logoutError}
             </p>
           )}

@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { RotateCcw } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
 import type { LocalDraftBackup } from '@/lib/draft-storage';
 
 export interface DraftRecoveryBannerProps {
@@ -29,20 +30,8 @@ export function DraftRecoveryBanner({ backup, onRestore, onDiscard }: DraftRecov
         </span>
       </div>
       <div className="flex items-center space-x-2 shrink-0">
-        <button
-          type="button"
-          onClick={onRestore}
-          className="px-2.5 py-1 bg-(--primary)/90 text-(--primary-contrast) font-medium rounded-lg transition-colors cursor-pointer text-[11px]"
-        >
-          Restore
-        </button>
-        <button
-          type="button"
-          onClick={onDiscard}
-          className="px-2 py-1 text-(--primary-contrast) bg-(--red-500)/30 hover:bg-(--red-500)/40 font-medium rounded-lg transition-colors cursor-pointer text-[11px]"
-        >
-          Discard
-        </button>
+        <Button size="sm" onClick={onRestore}>Restore</Button>
+        <Button size="sm" variant="secondary" onClick={onDiscard}>Discard</Button>
       </div>
     </div>
   );

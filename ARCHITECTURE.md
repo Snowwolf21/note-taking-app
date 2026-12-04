@@ -94,8 +94,8 @@ src/
 - **Zustand (`v5`)**: Handles pure **client/ephemeral state** (active view filter, selected tag, zen/distraction-free mode, mobile drawer state, active modal dialogs).
 
 #### Dual-Mode Note Editor
-- **Rich Text & Markdown Engine**: The editor provides fluid switching between rich formatted WYSIWYG editing (`contentEditable` with HTML-to-Markdown serialization via [`src/lib/html-markdown.ts`](file:///Users/snowwolf/Desktop/Projects/note-taking-app/src/lib/html-markdown.ts)) and raw Markdown editing with line-based syntax toggling (`src/lib/markdown-tools.ts`).
-- **Resilient Auto-Save & Recovery**: Drafts are backed up to local storage (`src/lib/draft-storage.ts`) and synchronized to server draft records (`isDraft: true`), preventing data loss during network hiccups or unexpected browser closes.
+- **Rich Text & Markdown Engine**: TipTap edits rich text and stores Markdown. `src/lib/editor-extensions.ts` defines the supported syntax; HTML in a note is treated as text. `src/lib/markdown-plain-text.ts` produces the plain text used for snippets, `.txt` export and social posts.
+- **Resilient Auto-Save & Recovery**: `src/lib/autosave.ts` debounces saves and runs one at a time. Each edit is also backed up to local storage (`src/lib/draft-storage.ts`) until the server accepts it. The URL is the only source of truth for the open note, view, tag and search (`src/lib/note-url.ts`).
 - **Speech-to-Text Dictation**: Uses native browser Web Speech API (`src/hooks/useSpeechToText.ts`) to insert dictation directly into cursor positions in both rich-text and textarea modes.
 
 ---
@@ -120,7 +120,8 @@ Built using Next.js Route Handlers (`src/app/api/`):
 
 - **Stateless Authentication with Sliding Activity**:
   - Issues signed JWT tokens using `jose` (HS256) inside HTTP-only, `SameSite=Lax`, `Secure` cookies.
-  - Backed by an `AuthSession` database record that tracks `lastActivityAt`. This allows the application to enforce sliding inactivity timeouts (e.g. 14 days of inactivity) and instant session revocation without storing state in server memory.
+  - Backed by an `AuthSession` database record that tracks `lastActivityAt`. This allows the application to enforce a 15-minute inactivity timeout, a 7-day absolute limit, and instant session revocation without storing state in server memory.
+  - The access token lives 15 minutes. When it has expired, `getCurrentUser()` renews the session from the rotating refresh token, so active users stay signed in. Requests that arrive together are safe: one rotates the token and sets cookies; the others are served for up to 30 seconds without receiving credentials. A used token presented later revokes the whole token family.
 - **Dual-Tenant Ownership Model (User vs. Guest)**:
   - Authenticated notes are tied to a `User.id` foreign key.
   - Guest users are assigned an opaque cryptographic guest UUID stored in a `guest_token` cookie. Notes created in guest mode store `guestId`, strictly isolating guest notes between sessions. Upon account registration, guest notes are migrated seamlessly to the newly created user account.

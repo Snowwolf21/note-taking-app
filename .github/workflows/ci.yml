@@ -44,3 +44,12 @@ jobs:
         env:
           JWT_SECRET: ci-dummy-secret-key-at-least-32-chars-long
           API_SIGNING_SECRET: ci-dummy-signing-secret-key-32-chars
+
+      - name: Install Playwright browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Browser Tests (Playwright)
+        run: npm run test:e2e
+        env:
+          JWT_SECRET: ci-dummy-secret-key-at-least-32-chars-long
+          API_SIGNING_SECRET: ci-dummy-signing-secret-key-32-chars

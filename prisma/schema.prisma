@@ -76,6 +76,7 @@ model Note {
   content    String
   isArchived Boolean  @default(false)
   isDraft    Boolean  @default(false)
+  deletedAt  DateTime? // Set while the note is in the trash
   tags       String   @default("[]") // JSON stringified array of tag strings
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt

@@ -21,7 +21,7 @@ export function SocialFeedbackBanner({ results, error }: SocialFeedbackBannerPro
           {results.map((result) => (
             <p
               key={result.accountId}
-              className={result.status === 'PUBLISHED' ? 'text-emerald-400' : 'text-amber-400'}
+              className={result.status === 'PUBLISHED' ? 'text-(--success-text)' : 'text-(--warning-text)'}
             >
               <strong>{result.displayName}:</strong> {result.message}
             </p>
@@ -31,7 +31,7 @@ export function SocialFeedbackBanner({ results, error }: SocialFeedbackBannerPro
 
       {error && (
         <div
-          className="mx-6 mt-4 p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400 text-xs font-semibold"
+          className="mx-6 mt-4 p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-(--danger-text) text-xs font-semibold"
           role="alert"
         >
           {error}

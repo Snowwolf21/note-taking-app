@@ -1,7 +1,7 @@
 'use client';
 
-import React from 'react';
-import { Tag as TagIcon, X, Plus } from 'lucide-react';
+import { X } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
 
 interface TagManagerProps {
   tags: string[];
@@ -9,63 +9,39 @@ interface TagManagerProps {
   onTagInputChange: (value: string) => void;
   onAddTag: () => void;
   onRemoveTag: (tag: string) => void;
-  onKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => void;
 }
 
-export function TagManager({
-  tags,
-  tagInput,
-  onTagInputChange,
-  onAddTag,
-  onRemoveTag,
-  onKeyDown,
-}: TagManagerProps) {
+export function TagManager({ tags, tagInput, onTagInputChange, onAddTag, onRemoveTag }: TagManagerProps) {
   return (
-    <div className="space-y-2">
-      <div className="flex items-center space-x-2 text-xs font-bold text-(--text-muted) uppercase tracking-wider">
-        <TagIcon className="w-3.5 h-3.5 text-(--primary)" />
-        <span>Tags</span>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 p-2 bg-(--bg-surface) border border-(--border-color) rounded-xl min-h-11">
-        {tags.map((tag) => (
-          <span
-            key={tag}
-            className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-(--primary)/15 border border-(--primary)/30 text-xs font-bold text-(--primary)"
+    <div className="flex min-h-11 flex-wrap items-center gap-x-2">
+      {tags.map((tag) => (
+        <span key={tag} className="inline-flex items-center text-sm font-medium text-(--primary)">
+          #{tag}
+          <Button variant="ghost" size="icon-sm"
+            onClick={() => onRemoveTag(tag)}
+            aria-label={`Remove tag ${tag}`}
+            className="md:h-6 md:w-6 hover:text-(--danger-text)"
           >
-            <span>#{tag}</span>
-            <button
-              type="button"
-              onClick={() => onRemoveTag(tag)}
-              className="hover:text-red-400 btn-interactive focus-ring rounded"
-              aria-label={`Remove tag ${tag}`}
-            >
-              <X className="w-3 h-3" />
-            </button>
-          </span>
-        ))}
-
-        <div className="flex items-center space-x-1 flex-1 min-w-35">
-          <input
-            type="text"
-            placeholder="Add tag (Press Enter)..."
-            value={tagInput}
-            onChange={(e) => onTagInputChange(e.target.value)}
-            onKeyDown={onKeyDown}
-            className="w-full text-xs bg-transparent text-(--text-main) placeholder-(--text-muted) focus:outline-none px-2 py-1"
-          />
-          {tagInput.trim() && (
-            <button
-              type="button"
-              onClick={onAddTag}
-              className="p-1 text-(--primary) hover:bg-(--primary)/10 rounded btn-interactive focus-ring"
-              title="Add tag"
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
-      </div>
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        </span>
+      ))}
+      <input
+        type="text"
+        aria-label="Add tag"
+        placeholder="Add tag"
+        maxLength={50}
+        disabled={tags.length >= 20}
+        value={tagInput}
+        onChange={(event) => onTagInputChange(event.target.value)}
+        onBlur={onAddTag}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== ',')) return;
+          event.preventDefault();
+          onAddTag();
+        }}
+        className="h-11 md:h-8 w-28 rounded bg-transparent text-base md:text-sm text-(--text-main) placeholder-(--text-muted) focus-ring"
+      />
     </div>
   );
 }

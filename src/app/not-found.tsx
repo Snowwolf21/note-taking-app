@@ -1,14 +1,13 @@
 import React from 'react';
 import Link from 'next/link';
 import { FileQuestion, ArrowLeft } from 'lucide-react';
+import { buttonClassName } from '@/components/ui/Button';
 
 export default function NotFound() {
   return (
     <main
       className="min-h-dvh w-full flex items-center justify-center p-6 bg-(--bg-main) text-(--text-main)"
       style={{ fontFamily: 'var(--font-family-active, inherit)' }}
-      role="region"
-      aria-label="Page Not Found"
     >
       <div className="max-w-md w-full text-center space-y-6">
         {/* Minimalist Icon Indicator */}
@@ -33,7 +32,7 @@ export default function NotFound() {
         <div className="pt-2 flex justify-center">
           <Link
             href="/notes"
-            className="px-5 py-2.5 bg-(--primary) text-(--primary-contrast) text-xs font-semibold rounded-xl btn-interactive focus-ring shadow-sm flex items-center justify-center space-x-2"
+            className={buttonClassName()}
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Return to Notes</span>

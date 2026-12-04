@@ -7,5 +7,5 @@ export const metadata: Metadata = {
 };
 
 export default function DraftsPage() {
-  return <WorkspaceApp initialView="drafts" />;
+  return <WorkspaceApp />;
 }

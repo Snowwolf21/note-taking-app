@@ -17,9 +17,12 @@ const UpdateNoteSchema = z.object({
   isDraft: z.boolean().optional(),
 });
 
-const ArchiveNoteSchema = z.object({
-  isArchived: z.boolean({ message: 'isArchived must be a boolean' }),
-});
+const PatchNoteSchema = z.union([
+  z.object({ restore: z.literal(true) }),
+  z.object({ isArchived: z.boolean() }),
+], { message: 'Send either isArchived (boolean) or restore: true' });
+
+const IN_TRASH_ERROR = 'This note is in the trash. Restore it to make changes.';
 
 
 export async function GET(
@@ -92,6 +95,10 @@ export async function PUT(
         return { error: 'Forbidden', status: 403 } as const;
       }
 
+      if (existing.deletedAt) {
+        return { error: IN_TRASH_ERROR, status: 409 } as const;
+      }
+
       if ((existing.isDraft || isDraft === true) && !currentUser) {
         return { error: 'Sign in to save drafts', status: 401 } as const;
       }
@@ -99,13 +106,6 @@ export async function PUT(
       const nextTitle = title ?? existing.title;
       const nextContent = content ?? existing.content;
       const nextIsDraft = isDraft ?? existing.isDraft;
-      if (!nextIsDraft && (!nextTitle.trim() || !nextContent.trim())) {
-        return {
-          error: 'A title and content are required to publish a note.',
-          status: 400,
-        } as const;
-      }
-
       const note = await tx.note.update({
         where: { id },
         data: {
@@ -153,11 +153,11 @@ export async function PATCH(
     const owner = await getNoteOwner(currentUser);
     const body = await req.json();
 
-    const parsed = ArchiveNoteSchema.safeParse(body);
+    const parsed = PatchNoteSchema.safeParse(body);
     if (!parsed.success) {
       return createErrorResponse(parsed.error.issues[0].message, 400, requestId);
     }
-    const { isArchived } = parsed.data;
+    const change = parsed.data;
 
     const txResult = await db.$transaction(async (tx) => {
       const existing = await tx.note.findUnique({ where: { id } });
@@ -169,13 +169,26 @@ export async function PATCH(
         return { error: 'Forbidden', status: 403 } as const;
       }
 
+      if ('restore' in change) {
+        const note = await tx.note.update({
+          where: { id },
+          // Keep the last edit date, so the note returns to its old place in the list.
+          data: { deletedAt: null, updatedAt: existing.updatedAt },
+        });
+        return { note, status: 200 } as const;
+      }
+
+      if (existing.deletedAt) {
+        return { error: IN_TRASH_ERROR, status: 409 } as const;
+      }
+
       if (existing.isDraft) {
         return { error: 'Drafts cannot be archived', status: 400 } as const;
       }
 
       const note = await tx.note.update({
         where: { id },
-        data: { isArchived: Boolean(isArchived) },
+        data: { isArchived: change.isArchived },
       });
 
       return { note, status: 200 } as const;
@@ -185,7 +198,7 @@ export async function PATCH(
       return createErrorResponse(txResult.error, txResult.status, requestId);
     }
 
-    log.info('Note archive state toggled', { isArchived });
+    log.info('Note status changed', change);
 
     return NextResponse.json({
       note: {
@@ -196,11 +209,12 @@ export async function PATCH(
       headers: requestId ? { 'x-request-id': requestId } : undefined,
     });
   } catch (error) {
-    logger.error('Error toggling archive', error, { requestId });
+    logger.error('Error changing note status', error, { requestId });
     return createErrorResponse('Internal server error', 500, requestId);
   }
 }
 
+/** Moves a note to the trash. `?permanent=true` removes a note that is already there for good. */
 export async function DELETE(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
@@ -212,6 +226,7 @@ export async function DELETE(
     const log = logger.child({ module: 'api/v1/notes/[id]', requestId, noteId: id });
     const currentUser = await getCurrentUser();
     const owner = await getNoteOwner(currentUser);
+    const permanent = new URL(req.url).searchParams.get('permanent') === 'true';
 
     const txResult = await db.$transaction(async (tx) => {
       const existing = await tx.note.findUnique({ where: { id } });
@@ -227,7 +242,17 @@ export async function DELETE(
         return { error: 'Sign in to delete drafts', status: 401 } as const;
       }
 
-      await tx.note.delete({ where: { id } });
+      if (permanent) {
+        if (!existing.deletedAt) {
+          return { error: 'Move the note to the trash first', status: 409 } as const;
+        }
+        await tx.note.delete({ where: { id } });
+      } else if (!existing.deletedAt) {
+        await tx.note.update({
+          where: { id },
+          data: { deletedAt: new Date(), updatedAt: existing.updatedAt },
+        });
+      }
       return { success: true, status: 200 } as const;
     });
 
@@ -235,7 +260,7 @@ export async function DELETE(
       return createErrorResponse(txResult.error, txResult.status, requestId);
     }
 
-    log.info('Note deleted');
+    log.info(permanent ? 'Note deleted forever' : 'Note moved to trash');
 
     return NextResponse.json({ success: true }, {
       headers: requestId ? { 'x-request-id': requestId } : undefined,

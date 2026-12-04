@@ -14,6 +14,7 @@ describe('Sidebar Component - User Button & Profile Popup', () => {
     tags: ['work', 'ideas'],
     activeTag: null,
     onSelectTag: vi.fn(),
+    searchQuery: '',
     onNewNote: vi.fn(),
     onOpenSettings: vi.fn(),
     user: {
@@ -27,7 +28,7 @@ describe('Sidebar Component - User Button & Profile Popup', () => {
     onLogout: vi.fn(),
     logoutError: null,
     onExitGuest: vi.fn(),
-    noteCounts: { all: 5, archived: 2, drafts: 1, tagsMap: { work: 3, ideas: 2 } },
+    noteCounts: { all: 5, archived: 2, drafts: 1, trash: 0, tagsMap: { work: 3, ideas: 2 } },
     mobileOpen: false,
     onCloseMobile: vi.fn(),
   };

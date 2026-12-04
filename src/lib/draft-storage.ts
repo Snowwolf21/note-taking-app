@@ -93,6 +93,19 @@ export function clearDraftBackup(noteId: string | null | undefined): void {
   }
 }
 
+/** Deletes every local draft backup, for example when signing out. */
+export function clearAllDraftBackups(): void {
+  if (!isStorageAvailable()) return;
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(BACKUP_PREFIX)) localStorage.removeItem(key);
+    }
+  } catch {
+    // ignore storage access issues
+  }
+}
+
 /**
  * Checks if a local backup is newer than the note's remote updatedAt date.
  */
@@ -110,7 +123,7 @@ export function cleanupOldBackups(maxAgeMs = 7 * 24 * 60 * 60 * 1000): void {
   if (!isStorageAvailable()) return;
   const now = Date.now();
   try {
-    for (let i = 0; i < localStorage.length; i++) {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
       const key = localStorage.key(i);
       if (key && key.startsWith(BACKUP_PREFIX)) {
         try {

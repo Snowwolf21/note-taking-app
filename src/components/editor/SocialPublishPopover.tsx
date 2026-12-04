@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { Button } from '@/components/ui/Button';
 
 export interface SocialDestination {
   id: string;
@@ -27,7 +28,6 @@ interface SocialPublishPopoverProps {
   onToggleDestination: (id: string) => void;
   onToggleAllDestinations: () => void;
   allEligibleSelected: boolean;
-  isDirty: boolean;
   title: string;
   content: string;
   publishingToSocial: boolean;
@@ -43,7 +43,6 @@ export function SocialPublishPopover({
   onToggleDestination,
   onToggleAllDestinations,
   allEligibleSelected,
-  isDirty,
   title,
   content,
   publishingToSocial,
@@ -71,20 +70,19 @@ export function SocialPublishPopover({
     >
       <div className="flex items-center justify-between gap-3">
         <span className="text-xs font-bold text-(--text-main)">Publish destinations</span>
-        <button
-          type="button"
+        <Button
+          variant="link" size="sm"
           onClick={onToggleAllDestinations}
           disabled={!eligibleDestinations.length}
-          className="text-xs font-semibold text-(--primary) disabled:opacity-50"
         >
           {allEligibleSelected ? 'Clear all' : 'Select all'}
-        </button>
+        </Button>
       </div>
 
       {socialDestinations.length ? (
         <div className="space-y-2">
           {socialDestinations.map((destination) => (
-            <label key={destination.id} className="flex items-start gap-2 text-xs">
+            <label key={destination.id} className="flex min-h-11 items-start gap-2 py-1.5 text-xs md:min-h-0">
               <input
                 type="checkbox"
                 checked={selectedDestinationIds.includes(destination.id)}
@@ -110,29 +108,27 @@ export function SocialPublishPopover({
         </p>
       )}
 
-      {isDirty && (
-        <p className="text-xs text-amber-400">Save your edits before publishing the note.</p>
+      {(!title.trim() || !content.trim()) && (
+        <p className="text-xs text-(--warning-text)">Add a title and some text before publishing.</p>
       )}
 
-      <button
-        type="button"
+      <Button
+        variant="primary" fullWidth
         onClick={onPublish}
         disabled={
           !selectedDestinationIds.length ||
           !eligibleDestinations.some((destination) =>
             selectedDestinationIds.includes(destination.id)
           ) ||
-          isDirty ||
           !title.trim() ||
           !content.trim() ||
           publishingToSocial
         }
-        className="w-full px-3 py-2 rounded-lg text-xs font-bold bg-(--primary) text-(--primary-contrast) disabled:opacity-50"
       >
         {publishingToSocial
           ? 'Publishing…'
           : `Publish to ${selectedDestinationIds.length || ''} selected`}
-      </button>
+      </Button>
     </div>
   );
 }

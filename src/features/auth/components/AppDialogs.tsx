@@ -1,5 +1,6 @@
 'use client';
 
+import { useRef } from 'react';
 import dynamic from 'next/dynamic';
 import type { AuthUser } from '@/store/useAppStore';
 
@@ -23,6 +24,13 @@ const SessionExpiredModal = dynamic(
   () => import('@/components/SessionExpiredModal').then((module) => module.SessionExpiredModal),
   { ssr: false },
 );
+
+/** A dialog's code loads the first time it opens. It then stays mounted, so typed input survives closing it. */
+function useHasOpened(isOpen: boolean) {
+  const hasOpened = useRef(isOpen);
+  hasOpened.current ||= isOpen;
+  return hasOpened.current;
+}
 
 interface AppDialogsProps {
   user: AuthUser | null;
@@ -71,43 +79,60 @@ export function AppDialogs({
   onCloseDelete,
   onSessionSignIn,
 }: AppDialogsProps) {
+  const isSessionExpiredOpen = sessionExpired && !authModal.isOpen;
+  const showSettings = useHasOpened(isSettingsOpen);
+  const showAuth = useHasOpened(authModal.isOpen);
+  const showForgotPassword = useHasOpened(isForgotPasswordOpen);
+  const showConfirm = useHasOpened(Boolean(noteToDeleteId));
+  const showSessionExpired = useHasOpened(isSessionExpiredOpen);
+
   return (
     <>
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        onClose={onCloseSettings}
-        colorTheme={colorTheme}
-        fontTheme={fontTheme}
-        onSelectColorTheme={onSelectColorTheme}
-        onSelectFontTheme={onSelectFontTheme}
-        isAuthenticated={Boolean(user)}
-        oauthResult={socialOAuthResult}
-      />
-      <AuthModal
-        isOpen={authModal.isOpen}
-        initialView={authModal.view}
-        oauthError={oauthError}
-        onClose={onCloseAuth}
-        onAuthSuccess={onAuthSuccess}
-        onOpenForgotPassword={onOpenForgotPassword}
-      />
-      <ForgotPasswordModal
-        isOpen={isForgotPasswordOpen}
-        onClose={onCloseForgotPassword}
-        onOpenLogin={onOpenLogin}
-      />
-      <ConfirmModal
-        isOpen={Boolean(noteToDeleteId)}
-        title="Delete Note"
-        message="Are you sure you want to delete this note? This action cannot be undone."
-        confirmLabel="Delete Note"
-        onConfirm={onDeleteConfirm}
-        onClose={onCloseDelete}
-      />
-      <SessionExpiredModal
-        isOpen={sessionExpired && !authModal.isOpen}
-        onSignIn={onSessionSignIn}
-      />
+      {showSettings && (
+        <SettingsModal
+          isOpen={isSettingsOpen}
+          onClose={onCloseSettings}
+          colorTheme={colorTheme}
+          fontTheme={fontTheme}
+          onSelectColorTheme={onSelectColorTheme}
+          onSelectFontTheme={onSelectFontTheme}
+          isAuthenticated={Boolean(user)}
+          oauthResult={socialOAuthResult}
+        />
+      )}
+      {showAuth && (
+        <AuthModal
+          isOpen={authModal.isOpen}
+          initialView={authModal.view}
+          oauthError={oauthError}
+          onClose={onCloseAuth}
+          onAuthSuccess={onAuthSuccess}
+          onOpenForgotPassword={onOpenForgotPassword}
+        />
+      )}
+      {showForgotPassword && (
+        <ForgotPasswordModal
+          isOpen={isForgotPasswordOpen}
+          onClose={onCloseForgotPassword}
+          onOpenLogin={onOpenLogin}
+        />
+      )}
+      {showConfirm && (
+        <ConfirmModal
+          isOpen={Boolean(noteToDeleteId)}
+          title="Delete forever?"
+          message="This note cannot be restored afterwards."
+          confirmLabel="Delete forever"
+          onConfirm={onDeleteConfirm}
+          onClose={onCloseDelete}
+        />
+      )}
+      {showSessionExpired && (
+        <SessionExpiredModal
+          isOpen={isSessionExpiredOpen}
+          onSignIn={onSessionSignIn}
+        />
+      )}
     </>
   );
 }

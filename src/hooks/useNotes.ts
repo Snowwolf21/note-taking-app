@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react';
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useAppStore, type NotesView } from '@/store/useAppStore';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useAppStore } from '@/store/useAppStore';
+import type { NotesView } from '@/lib/note-url';
 import type { NoteItem } from '@/components/NoteList';
 import { toast } from '@/store/useToastStore';
 
@@ -10,6 +11,7 @@ export interface NoteCounts {
   all: number;
   archived: number;
   drafts: number;
+  trash: number;
 }
 
 export interface NotePagination {
@@ -35,7 +37,7 @@ async function fetchNotes(
 ): Promise<FetchNotesResponse> {
   const params = new URLSearchParams();
   if (activeView === 'archived') params.set('archived', 'true');
-  if (activeView === 'drafts') params.set('view', 'drafts');
+  if (activeView === 'drafts' || activeView === 'trash') params.set('view', activeView);
   if (activeTag) params.set('tag', activeTag);
   if (searchQuery) params.set('search', searchQuery);
   if (cursor) params.set('cursor', cursor);
@@ -48,7 +50,7 @@ async function fetchNotes(
   }
   return {
     notes: (data.notes || []) as NoteItem[],
-    counts: (data.counts || { all: 0, archived: 0, drafts: 0 }) as NoteCounts,
+    counts: (data.counts || { all: 0, archived: 0, drafts: 0, trash: 0 }) as NoteCounts,
     pagination: (data.pagination || {
       total: (data.notes || []).length,
       limit,
@@ -59,13 +61,14 @@ async function fetchNotes(
   };
 }
 
-type SaveNotePayload = {
+/** Omitted isArchived/isDraft keep their stored value, so editing never changes a note's status. */
+export type SaveNotePayload = {
   id?: string;
   title: string;
   content: string;
   tags: string[];
-  isArchived: boolean;
-  isDraft: boolean;
+  isArchived?: boolean;
+  isDraft?: boolean;
 };
 
 async function persistNote(payload: SaveNotePayload): Promise<NoteItem> {
@@ -77,8 +80,8 @@ async function persistNote(payload: SaveNotePayload): Promise<NoteItem> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error('Failed to save note');
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to save note');
   return data.note as NoteItem;
 }
 
@@ -91,27 +94,61 @@ async function archiveNote(id: string, isArchived: boolean): Promise<void> {
   if (!res.ok) throw new Error('Failed to archive note');
 }
 
-async function deleteNote(id: string): Promise<void> {
-  const res = await fetch(`/api/notes/${id}`, { method: 'DELETE' });
+/** Moves a note to the trash, or removes one that is already there for good. */
+async function deleteNote({ id, permanent }: { id: string; permanent?: boolean }): Promise<void> {
+  const res = await fetch(`/api/notes/${id}${permanent ? '?permanent=true' : ''}`, { method: 'DELETE' });
   if (!res.ok) throw new Error('Failed to delete note');
+}
+
+async function restoreNote(id: string): Promise<NoteItem> {
+  const res = await fetch(`/api/notes/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ restore: true }),
+  });
+  if (!res.ok) throw new Error('Failed to restore note');
+  return (await res.json()).note as NoteItem;
+}
+
+/**
+ * Reloads note lists after something was added. A first load already in flight would otherwise be
+ * reused even though it was answered before the change.
+ */
+export async function refreshNoteLists(queryClient: QueryClient) {
+  await queryClient.cancelQueries({ queryKey: ['notes'] });
+  await queryClient.invalidateQueries({ queryKey: ['notes'] });
+}
+
+export class NoteNotFoundError extends Error {}
+
+async function fetchNote(id: string): Promise<NoteItem> {
+  const res = await fetch(`/api/notes/${encodeURIComponent(id)}`);
+  // Another owner's note is reported like a missing one.
+  if (res.status === 404 || res.status === 403 || res.status === 401) throw new NoteNotFoundError();
+  if (!res.ok) throw new Error('Failed to load note');
+  return (await res.json()).note as NoteItem;
 }
 
 // ─── Hook ─────────────────────────────────────────────────────────────────────
 
 export function useNotes({
+  activeView,
+  activeTag,
+  searchQuery,
+  selectedNoteId,
   enabled = true,
   limit = 50,
 }: {
+  activeView: NotesView;
+  activeTag: string | null;
+  searchQuery: string;
+  selectedNoteId: string | null;
   enabled?: boolean;
   limit?: number;
-} = {}) {
+}) {
   const queryClient = useQueryClient();
 
-  const activeView = useAppStore((s) => s.activeView);
-  const activeTag = useAppStore((s) => s.activeTag);
-  const searchQuery = useAppStore((s) => s.searchQuery);
   const noteOwnerKey = useAppStore((s) => s.user?.id ?? 'guest');
-  const setSelectedNoteId = useAppStore((s) => s.setSelectedNoteId);
 
   const queryKey = ['notes', noteOwnerKey, activeView, activeTag, searchQuery] as const;
 
@@ -129,7 +166,7 @@ export function useNotes({
   } = useInfiniteQuery({
     queryKey,
     queryFn: ({ pageParam }) =>
-      fetchNotes(activeView, activeTag, searchQuery, pageParam, limit),
+      fetchNotes(activeView, activeTag, searchQuery.trim(), pageParam, limit),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage?.pagination?.nextCursor ?? undefined,
     enabled,
@@ -140,7 +177,23 @@ export function useNotes({
     [data],
   );
 
-  const counts = data?.pages[0]?.counts ?? { all: 0, archived: 0, drafts: 0 };
+  // ── Selected note ─────────────────────────────────────────────────────────
+  // The list only holds loaded, filtered pages, so an open note may have to be fetched by itself.
+  const listedNote = notes.find((note) => note.id === selectedNoteId) ?? null;
+  const noteQuery = useQuery({
+    queryKey: ['note', noteOwnerKey, selectedNoteId],
+    queryFn: () => fetchNote(selectedNoteId!),
+    enabled: enabled && Boolean(selectedNoteId) && !isLoading && !listedNote,
+    retry: (failures, queryError) => !(queryError instanceof NoteNotFoundError) && failures < 1,
+  });
+  const selectedNote = listedNote ?? noteQuery.data ?? null;
+
+  const rememberNote = useCallback(
+    (note: NoteItem) => queryClient.setQueryData(['note', noteOwnerKey, note.id], note),
+    [noteOwnerKey, queryClient],
+  );
+
+  const counts = data?.pages[0]?.counts ?? { all: 0, archived: 0, drafts: 0, trash: 0 };
   const pagination = data?.pages[data.pages.length - 1]?.pagination ?? {
     total: notes.length,
     limit,
@@ -154,7 +207,10 @@ export function useNotes({
     [queryClient],
   );
   const clearCachedNotes = useCallback(
-    () => queryClient.removeQueries({ queryKey: ['notes'] }),
+    () => {
+      queryClient.removeQueries({ queryKey: ['notes'] });
+      queryClient.removeQueries({ queryKey: ['note'] });
+    },
     [queryClient],
   );
   const retryFetch = useCallback(() => refetch(), [refetch]);
@@ -180,8 +236,8 @@ export function useNotes({
                     title: payload.title,
                     content: payload.content,
                     tags: payload.tags,
-                    isArchived: payload.isArchived,
-                    isDraft: payload.isDraft,
+                    isArchived: payload.isArchived ?? n.isArchived,
+                    isDraft: payload.isDraft ?? n.isDraft,
                     updatedAt: new Date().toISOString(),
                   }
                 : n
@@ -197,9 +253,12 @@ export function useNotes({
         queryClient.setQueryData(queryKey, context.previousData);
       }
     },
-    onSuccess: (savedNote) => {
-      if (!savedNote.isDraft) setSelectedNoteId(savedNote.id);
-      invalidate();
+    onSuccess: (savedNote, payload) => {
+      rememberNote(savedNote);
+      // An autosaved edit is already in the cache; refetching on every pause in typing is wasteful.
+      const changesList = !payload.id || payload.isDraft !== undefined || payload.isArchived !== undefined;
+      if (changesList) void refreshNoteLists(queryClient);
+      else void queryClient.invalidateQueries({ queryKey: ['notes'], refetchType: 'none' });
     },
   });
 
@@ -207,6 +266,8 @@ export function useNotes({
     mutationFn: ({ id, isArchived }: { id: string; isArchived: boolean }) =>
       archiveNote(id, isArchived),
     onMutate: async ({ id, isArchived }) => {
+      const current = notes.find((note) => note.id === id);
+      if (current) rememberNote({ ...current, isArchived });
       await queryClient.cancelQueries({ queryKey: ['notes'] });
       const previousData = queryClient.getQueryData(queryKey);
 
@@ -236,7 +297,7 @@ export function useNotes({
 
   const { mutateAsync: removeNote } = useMutation({
     mutationFn: deleteNote,
-    onMutate: async (id: string) => {
+    onMutate: async ({ id }) => {
       await queryClient.cancelQueries({ queryKey: ['notes'] });
       const previousData = queryClient.getQueryData(queryKey);
 
@@ -247,10 +308,6 @@ export function useNotes({
           pages: old.pages.map((page: any) => ({
             ...page,
             notes: page.notes.filter((n: NoteItem) => n.id !== id),
-            counts: {
-              ...page.counts,
-              all: Math.max(0, (page.counts?.all ?? 1) - 1),
-            },
           })),
         };
       });
@@ -263,11 +320,28 @@ export function useNotes({
       }
       toast.error('Could not delete note');
     },
+    onSuccess: (_result, { id }) => {
+      // A cached copy must not open in the editor as if the note were still there.
+      queryClient.setQueryData(['note', noteOwnerKey, id], (old: NoteItem | undefined) =>
+        old && { ...old, deletedAt: new Date().toISOString() });
+    },
     onSettled: invalidate,
+  });
+
+  const { mutateAsync: restoreFromTrash } = useMutation({
+    mutationFn: restoreNote,
+    onSuccess: (note) => {
+      rememberNote(note);
+      void refreshNoteLists(queryClient);
+    },
+    onError: () => toast.error('Could not restore note'),
   });
 
   return {
     notes,
+    selectedNote,
+    selectedNoteError: selectedNote ? null : noteQuery.error,
+    retrySelectedNote: noteQuery.refetch,
     counts,
     pagination,
     isLoading,
@@ -280,6 +354,7 @@ export function useNotes({
     saveNote: saveNoteMutation,
     archiveToggle,
     deleteNote: removeNote,
+    restoreNote: restoreFromTrash,
     clearCachedNotes,
   };
 }

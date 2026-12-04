@@ -2,9 +2,12 @@
 
 import React, { useRef, useMemo } from 'react';
 import { Plus, Tag, Calendar, Archive, ArchiveRestore, Trash2, FileText, Menu, LoaderCircle } from 'lucide-react';
-import type { NotesView } from '@/store/useAppStore';
+import { buildNoteUrl, type NotesView } from '@/lib/note-url';
+import { AppLink } from '@/components/ui/AppLink';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { Button } from '@/components/ui/Button';
+import { TRASH_RETENTION_DAYS } from '@/lib/trash';
+import { markdownToPlainText } from '@/lib/markdown-plain-text';
 
 export interface NoteItem {
   id: string;
@@ -15,6 +18,8 @@ export interface NoteItem {
   createdAt: string;
   updatedAt: string;
   isDraft: boolean;
+  /** Set while the note is in the trash. */
+  deletedAt?: string | null;
 }
 
 interface NoteListProps {
@@ -36,6 +41,8 @@ interface NoteListProps {
   isNewNoteMode?: boolean;
   onArchiveNote: (id: string, currentArchived: boolean) => void;
   onDeleteNote: (id: string) => void;
+  onRestoreNote: (id: string) => void;
+  onDeleteForever: (id: string) => void;
   hasNextPage?: boolean;
   isFetchingNextPage?: boolean;
   onLoadMore?: () => void;
@@ -60,6 +67,8 @@ export function NoteList({
   isNewNoteMode = false,
   onArchiveNote,
   onDeleteNote,
+  onRestoreNote,
+  onDeleteForever,
   hasNextPage = false,
   isFetchingNextPage = false,
   onLoadMore,
@@ -144,19 +153,24 @@ export function NoteList({
               <Menu className="w-5 h-5 text-(--primary)" />
             </Button>
             <h2 className="text-xl font-bold text-(--text-main) capitalize">
-              {activeView === 'drafts' ? 'Drafts' : activeView === 'archived' ? 'Archived Notes' : 'All Notes'}
+              {activeView === 'trash' ? 'Trash' : activeView === 'drafts' ? 'Drafts' : activeView === 'archived' ? 'Archived Notes' : 'All Notes'}
             </h2>
           </div>
           <Button
             variant="primary"
             size="icon-md"
             onClick={onNewNote}
+            className="hidden md:inline-flex lg:hidden"
             title="Create New Note (Cmd+N)"
             aria-label="Create New Note"
           >
             <Plus className="w-4 h-4" />
           </Button>
         </div>
+
+        {activeView === 'trash' && (
+          <p className="text-xs text-(--text-muted)">Notes here are deleted forever after {TRASH_RETENTION_DAYS} days.</p>
+        )}
 
         {/* Real-time Search Input */}
         <SearchInput
@@ -180,30 +194,15 @@ export function NoteList({
 
         {/* Horizontal Scrollable Tag Pills Bar with scroll fade indicators */}
         {availableTags.length > 0 && (
-          <div className="relative group">
+          <div className="relative group lg:hidden">
             <div className="flex items-center space-x-1.5 overflow-x-auto pb-1 scrollbar-none scroll-smooth px-0.5">
-              <button
-                onClick={onClearTag}
-                className={`px-2.5 py-1 text-xs font-semibold rounded-lg shrink-0 btn-interactive focus-ring transition-colors ${
-                  activeTag === null
-                    ? 'bg-(--primary) text-(--primary-contrast) shadow-xs'
-                    : 'bg-(--bg-card) text-(--text-muted) border border-(--border-color) hover:text-(--text-main)'
-                }`}
-              >
+              <Button size="sm" variant={activeTag === null ? 'primary' : 'secondary'} aria-pressed={activeTag === null} onClick={onClearTag} className="shrink-0">
                 #All
-              </button>
+              </Button>
               {availableTags.map((tag) => (
-                <button
-                  key={tag}
-                  onClick={() => (onSelectTag ? onSelectTag(tag) : null)}
-                  className={`px-2.5 py-1 text-xs font-semibold rounded-lg shrink-0 btn-interactive focus-ring transition-colors ${
-                    activeTag === tag
-                      ? 'bg-(--primary) text-(--primary-contrast) shadow-xs'
-                      : 'bg-(--bg-card) text-(--text-muted) border border-(--border-color) hover:text-(--text-main)'
-                  }`}
-                >
+                <Button key={tag} size="sm" variant={activeTag === tag ? 'primary' : 'secondary'} aria-pressed={activeTag === tag} onClick={() => onSelectTag?.(tag)} className="shrink-0">
                   #{tag}
-                </button>
+                </Button>
               ))}
             </div>
 
@@ -230,12 +229,7 @@ export function NoteList({
               <Tag className="w-3.5 h-3.5" />
               <span>Tag filter: #{activeTag}</span>
             </span>
-            <button
-              onClick={onClearTag}
-              className="text-(--primary) hover:underline btn-interactive focus-ring text-xs font-bold"
-            >
-              Clear
-            </button>
+            <Button variant="link" size="sm" onClick={onClearTag}>Clear</Button>
           </div>
         )}
       </div>
@@ -250,11 +244,9 @@ export function NoteList({
         className="flex-1 overflow-y-auto p-3 space-y-2 focus-ring outline-none"
       >
         {loadError && notes.length > 0 && (
-          <p className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-400" role="alert">
+          <p className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-(--danger-text)" role="alert">
             Notes could not be refreshed: {loadError}
-            <button type="button" onClick={onRetryLoad} className="ml-2 font-bold underline focus-ring">
-              Retry
-            </button>
+            <Button variant="link" size="sm" onClick={onRetryLoad} className="ml-2">Retry</Button>
           </p>
         )}
         {isLoading ? (
@@ -264,19 +256,15 @@ export function NoteList({
           </div>
         ) : loadError && notes.length === 0 ? (
           <div className="p-8 text-center space-y-3 text-(--text-muted)" role="alert">
-            <p className="text-sm font-medium text-red-400">Notes couldn’t be loaded.</p>
+            <p className="text-sm font-medium text-(--danger-text)">Notes couldn’t be loaded.</p>
             <p className="text-xs">{loadError}</p>
-            <button
-              type="button"
-              onClick={onRetryLoad}
-              className="px-3 py-2 rounded-lg bg-(--primary) text-(--primary-contrast) text-xs font-semibold focus-ring"
-            >
-              Try again
-            </button>
+            <Button onClick={onRetryLoad}>Try again</Button>
           </div>
         ) : notes.length === 0 ? (
           <div className="p-8 text-center space-y-3 text-(--text-muted) my-auto">
-            {activeView === 'archived' ? (
+            {activeView === 'trash' ? (
+              <Trash2 className="w-10 h-10 mx-auto opacity-40 text-(--primary)" />
+            ) : activeView === 'archived' ? (
               <Archive className="w-10 h-10 mx-auto opacity-40 text-(--primary)" />
             ) : (
               <FileText className="w-10 h-10 mx-auto opacity-40 text-(--primary)" />
@@ -285,15 +273,17 @@ export function NoteList({
             <p className="text-xs">
               {searchQuery || activeTag
                 ? 'Try adjusting your search terms or clearing the tag filter.'
+                : activeView === 'trash'
+                ? 'Notes you delete will appear here.'
                 : activeView === 'drafts'
                 ? 'Drafts you save will appear here.'
-                : 'Click "Create New Note" to start writing!'}
+                : 'Your notes will appear here.'}
             </p>
           </div>
         ) : (
           notes.map((note) => {
             const isSelected = selectedNoteId === note.id;
-            const snippet = note.content.replace(/[#*`_]/g, '').slice(0, 80);
+            const snippet = markdownToPlainText(note.content.slice(0, 400)).replace(/\s+/g, ' ').slice(0, 80);
 
             return (
               <div
@@ -306,24 +296,25 @@ export function NoteList({
                 aria-label={note.title || 'Untitled Note'}
               >
                 {/* Clickable note body */}
-                <button
+                <AppLink
                   id={`note-item-${note.id}`}
-                  onClick={() => onSelectNote(note.id)}
-                  className="w-full text-left p-3.5 space-y-2 focus-ring rounded-xl pr-16"
+                  data-opens-editor={note.deletedAt ? undefined : true}
+                  href={buildNoteUrl({ view: activeView, noteId: note.id, isNew: false, tag: activeTag, search: searchQuery })}
+                  onNavigate={() => onSelectNote(note.id)}
+                  className="block w-full text-left p-3.5 space-y-2 focus-ring rounded-xl pr-16"
                   aria-current={isSelected ? 'true' : undefined}
-                  aria-selected={isSelected}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <h3 className={`text-sm text-(--text-main) line-clamp-1 ${ isSelected ? 'font-bold' : 'font-semibold' }`}>
                       {note.title || 'Untitled Note'}
                     </h3>
                     {note.isArchived && (
-                      <span className="px-1.5 py-0.5 text-[10px] uppercase font-bold rounded bg-amber-500/10 text-amber-500 border border-amber-500/30 shrink-0">
+                      <span className="px-1.5 py-0.5 text-[10px] uppercase font-bold rounded bg-amber-500/10 text-(--warning-text) border border-amber-500/30 shrink-0">
                         Archived
                       </span>
                     )}
                     {note.isDraft && (
-                      <span className="px-1.5 py-0.5 text-[10px] uppercase font-bold rounded bg-sky-500/10 text-sky-500 border border-sky-500/30 shrink-0">
+                      <span className="px-1.5 py-0.5 text-[10px] uppercase font-bold rounded bg-(--primary)/10 text-(--primary) border border-(--primary)/30 shrink-0">
                         Draft
                       </span>
                     )}
@@ -347,38 +338,50 @@ export function NoteList({
                       </div>
                     )}
                   </div>
-                </button>
+                </AppLink>
 
                 {/* Action buttons — visible on hover or when selected */}
                 <div className={`absolute top-2.5 right-2 flex flex-col gap-1 transition-opacity ${
-                  isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
+                  isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100'
                 }`}>
-                  {!note.isDraft && (
-                    <button
+                  {note.deletedAt && (
+                    <Button
+                      variant="secondary"
+                      size="icon-sm"
+                      onClick={(e) => { e.stopPropagation(); onRestoreNote(note.id); }}
+                      
+                      title="Restore note"
+                      aria-label="Restore note"
+                    >
+                      <ArchiveRestore className="w-4 h-4" />
+                    </Button>
+                  )}
+                  {!note.isDraft && !note.deletedAt && (
+                    <Button
+                      variant="secondary"
+                      size="icon-sm"
                       onClick={(e) => { e.stopPropagation(); onArchiveNote(note.id, note.isArchived); }}
-                      className={`p-1.5 rounded-lg border btn-interactive focus-ring ${
-                        note.isArchived
-                          ? 'bg-amber-500/15 text-amber-500 border-amber-500/30 hover:bg-amber-500/25'
-                          : 'bg-(--bg-surface) text-(--text-muted) border-(--border-color) hover:text-amber-500 hover:border-amber-500/40'
-                      }`}
+                      className={note.isArchived ? 'text-(--warning-text)' : undefined}
                       title={note.isArchived ? 'Unarchive note' : 'Archive note'}
                       aria-label={note.isArchived ? 'Unarchive note' : 'Archive note'}
                     >
                       {note.isArchived
-                        ? <ArchiveRestore className="w-3 h-3 md:w-4 md:h-4" />
-                        : <Archive className="w-3 h-3 md:w-4 md:h-4" />}
-                    </button>
+                        ? <ArchiveRestore className="w-4 h-4" />
+                        : <Archive className="w-4 h-4" />}
+                    </Button>
                   )}
 
                   {/* Delete */}
-                  <button
-                    onClick={(e) => { e.stopPropagation(); onDeleteNote(note.id); }}
-                    className="p-1.5 rounded-lg border bg-(--danger)/50 text-(--danger-contrast) border-(--danger) hover:bg-(--danger-hover) hover:border-(--danger-hover) btn-interactive focus-ring"
-                    title="Delete note"
-                    aria-label="Delete note"
+                  <Button
+                    variant="secondary"
+                    size="icon-sm"
+                    onClick={(e) => { e.stopPropagation(); (note.deletedAt ? onDeleteForever : onDeleteNote)(note.id); }}
+                    className="hover:text-(--danger-text)"
+                    title={note.deletedAt ? 'Delete forever' : 'Move to trash'}
+                    aria-label={note.deletedAt ? 'Delete forever' : 'Move to trash'}
                   >
-                    <Trash2 className="w-3 h-3 md:w-4 md:h-4" />
-                  </button>
+                    <Trash2 className="w-4 h-4" />
+                  </Button>
                 </div>
               </div>
             );

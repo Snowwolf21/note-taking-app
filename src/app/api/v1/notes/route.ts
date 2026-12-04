@@ -5,6 +5,7 @@ import { db } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
 import { getNoteOwner, getNoteOwnerWhere } from '@/lib/note-ownership';
 import { INITIAL_DEMO_NOTES } from '@/lib/demo-notes';
+import { trashCutoff } from '@/lib/trash';
 import { safeParseTags } from '@/lib/utils';
 import { logger } from '@/lib/logger';
 import { createErrorResponse } from '@/lib/api-response';
@@ -17,13 +18,9 @@ const CreateNoteSchema = z.object({
   tags: z.array(z.string().max(50)).max(20).optional().default([]),
   isArchived: z.boolean().optional().default(false),
   isDraft: z.boolean().optional().default(false),
-}).superRefine(({ title, content, isDraft }, ctx) => {
-  if (!isDraft && !title.trim()) {
-    ctx.addIssue({ code: 'custom', path: ['title'], message: 'Title is required' });
-  }
-  if (!isDraft && !content.trim()) {
-    ctx.addIssue({ code: 'custom', path: ['content'], message: 'Content is required' });
-  }
+}).refine(({ title, content, tags }) => Boolean(title.trim() || content.trim() || tags.length), {
+  // Autosave must accept half-written notes, so only a completely empty one is rejected.
+  message: 'Write something before saving',
 });
 
 
@@ -40,6 +37,7 @@ export async function GET(req: Request) {
     const tag = searchParams.get('tag');
     const search = searchParams.get('search');
     const drafts = searchParams.get('view') === 'drafts';
+    const trash = searchParams.get('view') === 'trash';
     const archived = searchParams.get('archived') === 'true';
 
     if (drafts && !currentUser) {
@@ -73,11 +71,19 @@ export async function GET(req: Request) {
       });
     }
 
+    // There is no scheduler, so each visit clears out the owner's expired trash.
+    try {
+      await db.note.deleteMany({ where: { ...ownerWhere, deletedAt: { lt: trashCutoff() } } });
+    } catch (error) {
+      log.error('Could not remove expired trash', error);
+    }
+
     // 2. Build database-level where clause for status, tags, and search query
     const whereClause: Record<string, unknown> = {
       ...ownerWhere,
-      isDraft: drafts,
-      ...(drafts ? {} : { isArchived: archived }),
+      ...(trash
+        ? { deletedAt: { not: null } }
+        : { deletedAt: null, isDraft: drafts, ...(drafts ? {} : { isArchived: archived }) }),
     };
 
     if (tag && tag.trim()) {
@@ -113,15 +119,16 @@ export async function GET(req: Request) {
     const skip = isOffsetMode ? (page! - 1) * limit : (validCursor ? 1 : 0);
 
     // 4. Count aggregations and paginated notes fetch
-    const [allCount, archivedCount, draftsCount, totalCount, rawNotes] = await Promise.all([
-      db.note.count({ where: { ...ownerWhere, isDraft: false, isArchived: false } }),
-      db.note.count({ where: { ...ownerWhere, isDraft: false, isArchived: true } }),
-      db.note.count({ where: { ...ownerWhere, isDraft: true } }),
+    const [allCount, archivedCount, draftsCount, trashCount, totalCount, rawNotes] = await Promise.all([
+      db.note.count({ where: { ...ownerWhere, deletedAt: null, isDraft: false, isArchived: false } }),
+      db.note.count({ where: { ...ownerWhere, deletedAt: null, isDraft: false, isArchived: true } }),
+      db.note.count({ where: { ...ownerWhere, deletedAt: null, isDraft: true } }),
+      db.note.count({ where: { ...ownerWhere, deletedAt: { not: null } } }),
       db.note.count({ where: whereClause }),
       db.note.findMany({
         where: whereClause,
         orderBy: [
-          { updatedAt: 'desc' },
+          trash ? { deletedAt: 'desc' } : { updatedAt: 'desc' },
           { id: 'desc' },
         ],
         take: limit + 1,
@@ -148,7 +155,7 @@ export async function GET(req: Request) {
         nextCursor,
         page: page || (validCursor ? null : 1),
       },
-      counts: { all: allCount, archived: archivedCount, drafts: draftsCount },
+      counts: { all: allCount, archived: archivedCount, drafts: draftsCount, trash: trashCount },
     });
   } catch (error) {
     log.error('Error fetching notes', error);

@@ -29,9 +29,9 @@ const firaCode = Fira_Code({
 });
 
 export const metadata: Metadata = {
-  title: 'Inkwell — A calmer home for your thoughts',
+  title: 'Inkwell — Write once, publish everywhere',
   description:
-    'Capture ideas, organize notes, save drafts, and pick up your thoughts whenever you are ready.',
+    'A private notebook that publishes to LinkedIn, X, Threads and Facebook Pages from the same page.',
 };
 
 export default function RootLayout({

@@ -3,7 +3,6 @@
 import { Suspense, useCallback, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { LandingPage } from '@/components/LandingPage';
-import { WorkspaceApp } from '@/features/notes/components/WorkspaceApp';
 import { AppDialogs } from '@/features/auth/components/AppDialogs';
 import { useAuthLifecycle } from '@/features/auth/hooks/useAuthLifecycle';
 import { useAppStore } from '@/store/useAppStore';
@@ -39,7 +38,7 @@ function HomePageContent() {
   const { socialOAuthResult, oauthError, sessionExpired } = useAuthLifecycle(onOAuthWorkspaceEntry);
 
   if (user) {
-    return <WorkspaceApp initialView="all" />;
+    return <div className="min-h-dvh w-full bg-(--bg-main)" />;
   }
 
   return (
@@ -49,7 +48,6 @@ function HomePageContent() {
       data-font={fontTheme}
     >
       <LandingPage
-        onExplore={() => router.push('/notes')}
         onSignIn={() => openAuthModal('login')}
         onRegister={() => openAuthModal('register')}
       />

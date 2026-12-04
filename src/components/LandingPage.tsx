@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import {
   ArrowRight,
   BookOpen,
@@ -11,32 +12,32 @@ import {
   Share2,
   Sparkles,
 } from 'lucide-react';
+import { Button, buttonClassName } from '@/components/ui/Button';
 
 interface LandingPageProps {
-  onExplore: () => void;
   onSignIn: () => void;
   onRegister: () => void;
 }
 
 const features = [
   {
+    icon: Share2,
+    title: 'Publish from the note itself',
+    description: 'Connect LinkedIn, X, Threads and Facebook Pages, then send one note to the ones you choose.',
+  },
+  {
     icon: PenLine,
-    title: 'Capture the thought',
-    description: 'A quiet, focused editor makes it easy to get ideas out of your head and into words.',
+    title: 'Write without managing files',
+    description: 'A quiet page that saves as you type. Headings, lists, tables and checklists included.',
   },
   {
     icon: Layers3,
-    title: 'Pick up where you left off',
-    description: 'Save unfinished work as a draft, organize with tags, and archive notes when you’re done.',
-  },
-  {
-    icon: Share2,
-    title: 'Share when you’re ready',
-    description: 'Connect supported social accounts and publish a note to one or more destinations.',
+    title: 'Keep the ideas you’re not ready to post',
+    description: 'Private until you publish. Tag, search and archive everything else.',
   },
 ];
 
-export function LandingPage({ onExplore, onSignIn, onRegister }: LandingPageProps) {
+export function LandingPage({ onSignIn, onRegister }: LandingPageProps) {
   return (
     <main
       className="relative isolate min-h-dvh overflow-hidden bg-(--bg-main) text-(--text-main)"
@@ -54,7 +55,7 @@ export function LandingPage({ onExplore, onSignIn, onRegister }: LandingPageProp
       />
 
       <header className="mx-auto flex w-full max-w-7xl items-center justify-between gap-3 px-4 py-5 sm:px-8 lg:px-12">
-        <a href="#" className="flex items-center gap-3 rounded-xl focus-ring" aria-label="Inkwell home">
+        <a href="#" className="flex min-h-11 items-center gap-3 rounded-xl focus-ring" aria-label="Inkwell home">
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-(--primary) text-(--primary-contrast) shadow-lg">
             <PenLine className="h-5 w-5" aria-hidden="true" />
           </span>
@@ -68,57 +69,32 @@ export function LandingPage({ onExplore, onSignIn, onRegister }: LandingPageProp
           <a href="#features" className="hidden text-sm font-medium text-(--text-muted) transition hover:text-(--text-main) sm:inline-flex">
             Features
           </a>
-          <button
-            type="button"
-            onClick={onSignIn}
-            className="rounded-lg px-2 py-2 text-xs font-semibold text-(--text-muted) transition hover:text-(--text-main) focus-ring sm:text-sm"
-          >
-            Sign in
-          </button>
-          <button
-            type="button"
-            onClick={onRegister}
-            className="hidden rounded-lg bg-(--primary) px-4 py-2.5 text-sm font-bold text-(--primary-contrast) shadow-lg transition hover:bg-(--primary-hover) focus-ring min-[360px]:inline-flex"
-          >
-            Get started
-          </button>
+          <Button variant="ghost" onClick={onSignIn}>Sign in</Button>
+          <Button onClick={onRegister} className="hidden min-[360px]:inline-flex">Get started</Button>
         </nav>
       </header>
 
       <section className="mx-auto grid w-full max-w-7xl items-center gap-14 px-5 pb-20 pt-12 sm:px-8 sm:pt-16 lg:grid-cols-[1.02fr_0.98fr] lg:gap-12 lg:px-12 lg:pb-28 lg:pt-20">
         <div className="motion-fade-up flex flex-col justify-center md:items-center lg:items-start max-w-2xl">
-          <div className="w-65 mb-6 inline-flex items-center gap-2 rounded-full border border-(--primary)/20 bg-(--primary)/8 px-3 py-1.5 text-xs font-semibold text-(--primary)">
+          <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-(--primary)/20 bg-(--primary)/8 px-3 py-1.5 text-xs font-semibold text-(--primary)">
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            Make room for your next good idea
+            Notes that are ready to post
           </div>
           <h1 className="text-balance text-center lg:text-left text-5xl font-semibold leading-[1.08] tracking-tight lg:text-6xl">
-            Your thoughts deserve a place to <span className="text-(--primary)">take shape.</span>
+            Write it once. <span className="text-(--primary)">Publish it everywhere.</span>
           </h1>
           <p className="mt-6 max-w-xl text-pretty text-base leading-7 text-(--text-muted) sm:text-lg sm:leading-8">
-            Capture ideas, shape them into notes, and keep unfinished work close. Inkwell gives your thinking a calm, organized workspace.
+            Inkwell is a private notebook that posts. Work an idea out in peace, then send it to LinkedIn, X, Threads and Facebook Pages from the same page.
           </p>
 
           <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
-            <button
-              type="button"
-              onClick={onRegister}
-              className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-(--primary) px-5 py-3 text-sm font-bold text-(--primary-contrast) shadow-xl transition hover:-translate-y-0.5 hover:bg-(--primary-hover) focus-ring"
-            >
-              Create account
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={onExplore}
-              className="inline-flex min-h-12 items-center justify-center rounded-xl border border-(--border-color) bg-(--bg-surface) px-5 py-3 text-sm font-semibold text-(--text-main) transition hover:bg-(--bg-surface-hover) focus-ring"
-            >
-              Explore as a guest
-            </button>
+            <Button size="lg" onClick={onRegister} rightIcon={<ArrowRight className="h-4 w-4" aria-hidden="true" />}>Create account</Button>
+            <Link href="/notes" className={buttonClassName({ variant: 'secondary', size: 'lg' })}>Try it without an account</Link>
           </div>
 
           <div className="mt-7 flex flex-wrap gap-x-5 gap-y-2 text-xs font-medium text-(--text-muted)">
-            <span className="inline-flex items-center gap-1.5"><Check className="h-3.5 w-3.5 text-(--primary)" aria-hidden="true" />Start without an account</span>
-            <span className="inline-flex items-center gap-1.5"><Check className="h-3.5 w-3.5 text-(--primary)" aria-hidden="true" />Drafts when you need them</span>
+            <span className="inline-flex items-center gap-1.5"><Check className="h-3.5 w-3.5 text-(--primary)" aria-hidden="true" />No account needed to start</span>
+            <span className="inline-flex items-center gap-1.5"><Check className="h-3.5 w-3.5 text-(--primary)" aria-hidden="true" />Saves as you type</span>
           </div>
         </div>
 
@@ -135,7 +111,7 @@ export function LandingPage({ onExplore, onSignIn, onRegister }: LandingPageProp
                   <p className="text-[11px] text-(--text-muted)">A little more room to think</p>
                 </div>
               </div>
-              <span className="rounded-full border border-(--primary)/25 bg-(--primary)/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-(--primary)">Draft</span>
+              <span className="rounded-full border border-(--primary)/25 bg-(--primary)/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-(--primary)">Private</span>
             </div>
 
             <div className="grid min-h-76 sm:grid-cols-[0.8fr_1.2fr]">
@@ -171,7 +147,7 @@ export function LandingPage({ onExplore, onSignIn, onRegister }: LandingPageProp
                   <p className="border-l-2 border-(--primary)/60 pl-3 text-(--text-muted)">Catch it now. Come back when you’re ready.</p>
                 </div>
                 <div className="mt-8 flex items-center justify-between border-t border-(--border-color) pt-4 text-[11px] text-(--text-muted)">
-                  <span>Saved as a draft</span>
+                  <span>Private</span>
                   <span className="inline-flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full bg-(--primary)" />All changes saved</span>
                 </div>
               </div>
@@ -179,7 +155,7 @@ export function LandingPage({ onExplore, onSignIn, onRegister }: LandingPageProp
           </div>
           <div className="absolute -bottom-5 -left-3 hidden items-center gap-2 rounded-xl border border-(--border-color) bg-(--bg-surface) px-3 py-2 text-xs font-medium text-(--text-main) shadow-xl sm:flex">
             <Check className="h-4 w-4 text-(--primary)" aria-hidden="true" />
-            Your ideas, right where you left them
+            Ready for LinkedIn, X and Threads
           </div>
         </div>
       </section>
@@ -187,9 +163,9 @@ export function LandingPage({ onExplore, onSignIn, onRegister }: LandingPageProp
       <section id="features" className="border-y border-(--border-color) bg-(--bg-surface)">
         <div className="mx-auto w-full max-w-7xl px-5 py-16 sm:px-8 lg:px-12 lg:py-20">
           <div className="max-w-2xl">
-            <p className="text-xs font-bold uppercase tracking-[0.2em] text-(--primary)">Thoughtful by design</p>
-            <h2 className="mt-3 text-3xl font-semibold tracking-tight text-(--text-main) sm:text-4xl">From first thought to finished note.</h2>
-            <p className="mt-4 text-sm leading-6 text-(--text-muted) sm:text-base">The essentials stay simple, so your ideas can take the lead.</p>
+            <p className="text-xs font-bold uppercase tracking-[0.2em] text-(--primary)">How it works</p>
+            <h2 className="mt-3 text-3xl font-semibold tracking-tight text-(--text-main) sm:text-4xl">From rough note to published post.</h2>
+            <p className="mt-4 text-sm leading-6 text-(--text-muted) sm:text-base">No copying between a notes app and four different websites.</p>
           </div>
           <div className="motion-stagger mt-10 grid gap-4 md:grid-cols-3">
             {features.map(({ icon: Icon, title, description }) => (
@@ -207,25 +183,16 @@ export function LandingPage({ onExplore, onSignIn, onRegister }: LandingPageProp
 
       <section className="mx-auto flex w-full max-w-7xl flex-col items-start justify-between gap-6 px-5 py-14 sm:px-8 md:flex-row md:items-center lg:px-12 lg:py-16">
         <div>
-          <h2 className="text-2xl font-semibold tracking-tight text-(--text-main) sm:text-3xl">Make space for what’s next.</h2>
-          <p className="mt-2 text-sm text-(--text-muted)">Start with a blank page. Your first note is just a thought away.</p>
+          <h2 className="text-2xl font-semibold tracking-tight text-(--text-main) sm:text-3xl">Your next post is probably already in your notes.</h2>
+          <p className="mt-2 text-sm text-(--text-muted)">Start with a blank page. Publish when it’s ready.</p>
         </div>
-        <button
-          type="button"
-          onClick={onRegister}
-          className="inline-flex min-h-12 items-center gap-2 rounded-xl bg-(--primary) px-5 py-3 text-sm font-bold text-(--primary-contrast) transition hover:bg-(--primary-hover) focus-ring"
-        >
-          Get started with Inkwell
-          <ArrowRight className="h-4 w-4" aria-hidden="true" />
-        </button>
+        <Button size="lg" onClick={onRegister} rightIcon={<ArrowRight className="h-4 w-4" aria-hidden="true" />}>Get started with Inkwell</Button>
       </section>
 
       <footer className="border-t border-(--border-color)">
         <div className="mx-auto flex w-full max-w-7xl flex-col gap-3 px-5 py-6 text-xs text-(--text-muted) sm:flex-row sm:items-center sm:justify-between sm:px-8 lg:px-12">
-          <span>© {new Date().getFullYear()} Inkwell. A calmer space for your ideas.</span>
-          <button type="button" onClick={onExplore} className="w-fit font-semibold text-(--text-main) hover:text-(--primary) focus-ring">
-            Explore the workspace
-          </button>
+          <span>© {new Date().getFullYear()} Inkwell. Write once, publish everywhere.</span>
+          <Link href="/notes" className={buttonClassName({ variant: 'link', className: 'w-fit' })}>Explore the workspace</Link>
         </div>
       </footer>
     </main>

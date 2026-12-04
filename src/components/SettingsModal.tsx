@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
-import { X, Moon, Sun, Coffee, Palette, Type, Check, Share2 } from 'lucide-react';
-import { useDialogFocus } from '@/hooks/useDialogFocus';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Moon, Sun, Coffee, Palette, Type, Check, Share2 } from 'lucide-react';
+import { Button, Dialog, buttonClassName } from '@/components/ui';
 
 interface SocialAccount {
   id: string;
@@ -19,6 +19,35 @@ const SOCIAL_PROVIDERS = [
   { id: 'linkedin', label: 'LinkedIn', key: 'LINKEDIN' },
   { id: 'threads', label: 'Threads', key: 'THREADS' },
 ] as const;
+
+interface OptionCardProps {
+  title: string;
+  description: string;
+  icon?: ReactNode;
+  isSelected: boolean;
+  onSelect: () => void;
+}
+
+function OptionCard({ title, description, icon, isSelected, onSelect }: OptionCardProps) {
+  return (
+    <button
+      type="button"
+      aria-pressed={isSelected}
+      onClick={onSelect}
+      className={`flex w-full items-center justify-between gap-2 rounded-xl border p-3.5 text-left btn-interactive focus-ring ${
+        isSelected
+          ? 'border-(--primary) bg-(--primary)/10 ring-1 ring-(--primary)'
+          : 'border-(--border-color) bg-(--bg-card) hover:bg-(--bg-surface-hover)'
+      }`}
+    >
+      <span>
+        <span className="flex items-center gap-2 text-sm font-semibold text-(--text-main)">{icon}{title}</span>
+        <span className="text-xs text-(--text-muted)">{description}</span>
+      </span>
+      {isSelected && <Check className="h-4 w-4 shrink-0 text-(--primary)" aria-hidden="true" />}
+    </button>
+  );
+}
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -47,8 +76,6 @@ export function SettingsModal({
   const [socialError, setSocialError] = useState<string | null>(null);
   const [socialNotice, setSocialNotice] = useState<string | null>(null);
   const [themeError, setThemeError] = useState<string | null>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useDialogFocus(isOpen, dialogRef, onClose);
 
   useEffect(() => {
     if (!isOpen || !isAuthenticated) {
@@ -153,62 +180,19 @@ export function SettingsModal({
   ];
 
   return (
-    <div
-      className="motion-fade-in fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
-      ref={dialogRef}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="settings-modal-title"
-      tabIndex={-1}
-    >
-      <div className="motion-dialog-enter w-full max-w-lg bg-(--bg-surface) border border-(--border-color) rounded-xl shadow-2xl overflow-hidden p-6 space-y-6 max-h-[90vh] overflow-y-auto">
-        <div className="flex items-center justify-between border-b border-(--border-color) pb-4">
-          <div className="flex items-center space-x-2">
-            <Palette className="w-5 h-5 text-(--primary)" />
-            <h2 id="settings-modal-title" className="text-xl font-bold text-(--text-main)">
-              Appearance & Settings
-            </h2>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-(--text-muted) hover:text-(--text-main) hover:bg-(--bg-surface-hover) btn-interactive focus-ring"
-            aria-label="Close settings"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
+    <Dialog title="Appearance & settings" icon={Palette} size="lg" onClose={onClose}>
         {/* Color Theme Selector */}
         <div className="space-y-3">
-          <label className="text-sm font-semibold text-(--text-main) flex items-center space-x-2">
+          <h3 className="text-sm font-semibold text-(--text-main) flex items-center space-x-2">
             <Palette className="w-4 h-4 text-(--primary)" />
             <span>Color Theme</span>
-          </label>
+          </h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {COLOR_OPTIONS.map((opt) => {
               const Icon = opt.icon;
               const isSelected = colorTheme === opt.id;
               return (
-                <button
-                  key={opt.id}
-                  onClick={() => { void updateColorTheme(opt.id); }}
-                  className={`flex flex-col text-left p-3.5 rounded-xl border btn-interactive focus-ring ${
-                    isSelected
-                      ? 'border-(--primary) bg-(--primary)/10 ring-1 ring-(--primary)'
-                      : 'border-(--border-color) bg-(--bg-card) hover:bg-(--bg-surface-hover)'
-                  }`}
-                >
-                  <div className="flex items-center justify-between w-full mb-1">
-                    <div className="flex items-center space-x-2">
-                      <Icon className="w-4 h-4 text-(--primary)" />
-                      <span className="font-semibold text-sm text-(--text-main)">
-                        {opt.label}
-                      </span>
-                    </div>
-                    {isSelected && <Check className="w-4 h-4 text-(--primary)" />}
-                  </div>
-                  <span className="text-xs text-(--text-muted)">{opt.desc}</span>
-                </button>
+                <OptionCard key={opt.id} isSelected={isSelected} onSelect={() => { void updateColorTheme(opt.id); }} title={opt.label} description={opt.desc} icon={<Icon className="h-4 w-4 text-(--primary)" aria-hidden="true" />} />
               );
             })}
           </div>
@@ -216,37 +200,21 @@ export function SettingsModal({
 
         {/* Font Theme Selector */}
         <div className="space-y-3 pt-2 border-t border-(--border-color)">
-          <label className="text-sm font-semibold text-(--text-main) flex items-center space-x-2">
+          <h3 className="text-sm font-semibold text-(--text-main) flex items-center space-x-2">
             <Type className="w-4 h-4 text-(--primary)" />
             <span>Font Theme</span>
-          </label>
+          </h3>
           <div className="space-y-2">
             {FONT_OPTIONS.map((opt) => {
               const isSelected = fontTheme === opt.id;
               return (
-                <button
-                  key={opt.id}
-                  onClick={() => { void updateFontTheme(opt.id); }}
-                  className={`w-full flex items-center justify-between p-3.5 rounded-xl border text-left btn-interactive focus-ring ${
-                    isSelected
-                      ? 'border-(--primary) bg-(--primary)/10 ring-1 ring-(--primary)'
-                      : 'border-(--border-color) bg-(--bg-card) hover:bg-(--bg-surface-hover)'
-                  }`}
-                >
-                  <div>
-                    <span className="block font-semibold text-sm text-(--text-main)">
-                      {opt.label}
-                    </span>
-                    <span className="text-xs text-(--text-muted)">{opt.sample}</span>
-                  </div>
-                  {isSelected && <Check className="w-4 h-4 text-(--primary)" />}
-                </button>
+                <OptionCard key={opt.id} isSelected={isSelected} onSelect={() => { void updateFontTheme(opt.id); }} title={opt.label} description={opt.sample} />
               );
             })}
           </div>
         </div>
 
-        {themeError && <p className="text-xs text-red-400" role="alert">{themeError}</p>}
+        {themeError && <p className="text-xs text-(--danger-text)" role="alert">{themeError}</p>}
 
         <section className="space-y-3 pt-2 border-t border-(--border-color)" aria-labelledby="social-settings-title">
           <div className="flex items-center space-x-2">
@@ -273,7 +241,7 @@ export function SettingsModal({
                       {configuredProviders[provider.id] ? (
                         <a
                           href={`/api/social/${provider.id}/connect`}
-                          className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-(--primary) text-(--primary-contrast) hover:opacity-90 btn-interactive focus-ring"
+                          className={buttonClassName({ size: 'sm' })}
                         >
                           {accounts.length ? 'Connect another' : 'Connect'}
                         </a>
@@ -287,14 +255,11 @@ export function SettingsModal({
                           {account.displayName} · {account.accountType.toLowerCase()}
                           {account.needsReauthorization ? ' · reconnect required' : ''}
                         </span>
-                        <button
-                          type="button"
-                          disabled={socialLoading}
+                        <Button variant="link" size="sm" disabled={socialLoading}
                           onClick={() => void disconnectSocialAccount(account.id)}
-                          className="text-red-400 hover:text-red-300 disabled:opacity-50"
-                        >
+                          className="text-(--danger-text)">
                           Disconnect
-                        </button>
+                        </Button>
                       </div>
                     ))}
                   </div>
@@ -303,7 +268,7 @@ export function SettingsModal({
             </div>
           )}
           {socialNotice && <p className="text-xs text-(--text-muted)" role="status">{socialNotice}</p>}
-          {socialError && <p className="text-xs text-red-400" role="alert">{socialError}</p>}
+          {socialError && <p className="text-xs text-(--danger-text)" role="alert">{socialError}</p>}
         </section>
 
         {/* Keyboard navigation quick tips */}
@@ -320,14 +285,8 @@ export function SettingsModal({
         </div>
 
         <div className="flex justify-end pt-2">
-          <button
-            onClick={onClose}
-            className="px-5 py-2.5 rounded-lg text-sm font-semibold bg-(--primary) text-(--primary-contrast) hover:opacity-90 btn-interactive focus-ring"
-          >
-            Done
-          </button>
+          <Button onClick={onClose}>Done</Button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

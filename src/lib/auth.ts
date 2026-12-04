@@ -22,16 +22,20 @@ type RotationSuccess = {
   user: UserSession;
 };
 
-type RotationResult =
-  | { kind: "success"; value: RotationSuccess }
-  | { kind: "invalid" }
-  | { kind: "reused"; familyId: string; userId: string }
-  | {
-      kind: "race";
-      sessionId: string;
-      familyId: string;
-      userId: string;
-    };
+type RefreshResult =
+  | { kind: 'success'; value: RotationSuccess }
+  // Another request from the same browser rotated this token moments ago. The
+  // session is fine, but only that request's response may carry new cookies.
+  | { kind: 'concurrent'; user: UserSession }
+  | { kind: 'expired' }
+  | { kind: 'reused' }
+  | { kind: 'invalid' };
+
+/** How long a just-rotated refresh token still identifies its session. It never earns new credentials. */
+const REFRESH_REUSE_GRACE_MS = 30_000;
+
+/** Must stay below the client's 60s heartbeat interval, or active users look idle. */
+const ACTIVITY_WRITE_INTERVAL_MS = 30_000;
 
 const jwtSecretEnv = process.env.JWT_SECRET;
 if (!jwtSecretEnv) {
@@ -49,6 +53,25 @@ export interface UserSession {
   name?: string | null;
   fontTheme: string;
   colorTheme: string;
+}
+
+/** Copies only the public fields, so the password hash can never reach a response. */
+function toUserSession(user: UserSession): UserSession {
+  const { id, email, name, fontTheme, colorTheme } = user;
+  return { id, email, name, fontTheme, colorTheme };
+}
+
+function isSessionExpired(session: { createdAt: Date; lastActivityAt: Date }, now = Date.now()): boolean {
+  return (
+    now - session.createdAt.getTime() >= SESSION_ABSOLUTE_TIMEOUT_MS ||
+    now - session.lastActivityAt.getTime() >= SESSION_IDLE_TIMEOUT_MS
+  );
+}
+
+function parseRefreshToken(token: string): { sessionId: string; tokenHash: string } | null {
+  const [sessionId, rawToken, ...extraParts] = token.split('.');
+  if (!sessionId || !rawToken || extraParts.length > 0) return null;
+  return { sessionId, tokenHash: hashToken(rawToken) };
 }
 
 export interface AuthTokenPayload {
@@ -208,226 +231,123 @@ export async function clearAuthCookies() {
 }
 
 
-async function revokeTokenFamily(
-  familyId: string,
-  userId: string
-): Promise<void> {
-  await db.$transaction(async (tx: Prisma.TransactionClient) => {
-    await tx.authSession.deleteMany({
-      where: { familyId },
-    });
+/** The session a refresh token belongs to: its current token, or one rotated within the grace window. */
+async function findSessionByRefreshToken(refreshToken: string) {
+  const parsed = parseRefreshToken(refreshToken);
+  if (!parsed) return null;
 
-    // Keep used-token records until their expiry so reuse
-    // remains detectable and auditable.
+  const session = await db.authSession.findUnique({
+    where: { id: parsed.sessionId },
+    include: { user: true },
   });
+  if (!session?.refreshTokenHash) return null;
+  if (session.refreshTokenHash === parsed.tokenHash) return session;
 
-  logger.warn("Refresh token reuse detected; token family revoked", {
-    familyId,
-    userId,
-  });
+  const used = await db.usedRefreshToken.findUnique({ where: { tokenHash: parsed.tokenHash } });
+  const justRotated =
+    used?.familyId === session.familyId &&
+    Date.now() - used.createdAt.getTime() < REFRESH_REUSE_GRACE_MS;
+  return justRotated ? session : null;
 }
 
-export async function rotateRefreshToken(
-  refreshToken: string
-): Promise<RotationSuccess | null> {
-  const parts = refreshToken.split(".");
+export async function refreshSession(refreshToken: string): Promise<RefreshResult> {
+  const parsed = parseRefreshToken(refreshToken);
+  if (!parsed) return { kind: 'invalid' };
 
-  if (parts.length !== 2) return null;
-
-  const [sessionId, rawToken] = parts;
-
-  if (!sessionId || !rawToken) return null;
-
-  const incomingHash = hashToken(rawToken);
-  const newRawToken = randomBytes(32).toString("hex");
-  const newHash = hashToken(newRawToken);
+  const { sessionId, tokenHash } = parsed;
+  const newRawToken = randomBytes(32).toString('hex');
   const now = new Date();
 
-  const result: RotationResult = await db.$transaction(
-    async (tx: Prisma.TransactionClient): Promise<RotationResult> => {
-      // 1. Has this token already been consumed?
-      const usedToken = await tx.usedRefreshToken.findUnique({
-        where: { tokenHash: incomingHash },
-      });
-
+  const result = await db.$transaction(
+    async (tx: Prisma.TransactionClient): Promise<RefreshResult | { kind: 'already-rotated' }> => {
+      const usedToken = await tx.usedRefreshToken.findUnique({ where: { tokenHash } });
       if (usedToken) {
-        await tx.authSession.deleteMany({
-          where: { familyId: usedToken.familyId },
-        });
-
-        return {
-          kind: "reused",
+        if (now.getTime() - usedToken.createdAt.getTime() < REFRESH_REUSE_GRACE_MS) {
+          return { kind: 'already-rotated' };
+        }
+        // Replayed long after rotation: treat it as stolen. The used-token records
+        // stay until they expire so further reuse remains detectable.
+        await tx.authSession.deleteMany({ where: { familyId: usedToken.familyId } });
+        logger.warn('Refresh token reuse detected; token family revoked', {
           familyId: usedToken.familyId,
           userId: usedToken.userId,
-        };
+        });
+        return { kind: 'reused' };
       }
 
-      // 2. Find the current session.
       const session = await tx.authSession.findUnique({
         where: { id: sessionId },
         include: { user: true },
       });
+      if (!session?.refreshTokenHash) return { kind: 'invalid' };
 
-      if (!session || !session.refreshTokenHash) {
-        return { kind: "invalid" };
-      }
-
-      // 3. Validate absolute and idle expiration.
-      const absoluteExpired =
-        now.getTime() - session.createdAt.getTime() >=
-        SESSION_ABSOLUTE_TIMEOUT_MS;
-
-      const idleExpired =
-        now.getTime() - session.lastActivityAt.getTime() >=
-        SESSION_IDLE_TIMEOUT_MS;
-
-      if (absoluteExpired || idleExpired) {
-        await tx.authSession.deleteMany({
-          where: { id: session.id },
-        });
-
-        return { kind: "invalid" };
-      }
-
-      //  Sign before consuming the old token, so a signing
-      // failure rolls back without consuming the session token.
+      // Sign before consuming the old token, so a signing failure does not consume it.
       const accessToken = await signAccessToken({
         userId: session.user.id,
         email: session.user.email,
         sessionId: session.id,
       });
 
-      //  Compare-and-swap: only one request can change this
-      // session from the old hash to the new hash.
-      const updated = await tx.authSession.updateMany({
-        where: {
-          id: session.id,
-          refreshTokenHash: incomingHash,
-        },
-        data: {
-          refreshTokenHash: newHash,
-          lastActivityAt: now,
-        },
-      });
-
-      if (updated.count !== 1) {
-        return {
-          kind: "race",
-          sessionId: session.id,
-          familyId: session.familyId,
-          userId: session.userId,
-        };
+      if (session.refreshTokenHash === tokenHash && isSessionExpired(session, now.getTime())) {
+        await tx.authSession.deleteMany({ where: { id: session.id } });
+        return { kind: 'expired' };
       }
 
-      //  Record the consumed token in the same transaction.
-      // If this insert fails, the session update rolls back too.
+      // Compare-and-swap: only one request can replace the old hash.
+      const updated = await tx.authSession.updateMany({
+        where: { id: session.id, refreshTokenHash: tokenHash },
+        data: { refreshTokenHash: hashToken(newRawToken), lastActivityAt: now },
+      });
+      if (updated.count !== 1) return { kind: 'already-rotated' };
+
       await tx.usedRefreshToken.create({
         data: {
-          tokenHash: incomingHash,
+          tokenHash,
           familyId: session.familyId,
           userId: session.userId,
-          expiresAt: new Date(
-            now.getTime() +
-              REFRESH_TOKEN_MAX_AGE_SECONDS * 1000
-          ),
+          expiresAt: new Date(now.getTime() + REFRESH_TOKEN_MAX_AGE_SECONDS * 1000),
         },
       });
 
-      //  Return the newly rotated credentials.
       return {
-        kind: "success",
+        kind: 'success',
         value: {
           accessToken,
           refreshToken: `${session.id}.${newRawToken}`,
-          user: session.user,
+          user: toUserSession(session.user),
         },
       };
     }
   );
 
-  if (result.kind === "success") {
-    return result.value;
-  }
+  if (result.kind !== 'already-rotated') return result;
 
-  if (result.kind === "reused") {
-    logger.warn("Previously used refresh token presented", {
-      familyId: result.familyId,
-      userId: result.userId,
-    });
+  // Also rejects forged tokens, which fail the swap without ever having been issued.
+  const session = await findSessionByRefreshToken(refreshToken);
+  return session && !isSessionExpired(session)
+    ? { kind: 'concurrent', user: toUserSession(session.user) }
+    : { kind: 'invalid' };
+}
 
-    return null;
-  }
-
-  if (result.kind === "race") {
-    
-    const consumed = await db.usedRefreshToken.findUnique({
-      where: { tokenHash: incomingHash },
-    });
-
-    if (consumed) {
-      await revokeTokenFamily(
-        consumed.familyId,
-        consumed.userId
-      );
-    }
-    return null;
-  }
-  return null;
+export async function rotateRefreshToken(refreshToken: string): Promise<RotationSuccess | null> {
+  const result = await refreshSession(refreshToken);
+  return result.kind === 'success' ? result.value : null;
 }
 
 export async function getCurrentSessionId(): Promise<string | null> {
   const cookieStore = await cookies();
-  const now = new Date();
   const accessToken = cookieStore.get(TOKEN_COOKIE_NAME)?.value;
-    if (accessToken) {
-      const payload = await verifyToken(accessToken)
-      if (payload?.sessionId) return payload.sessionId;
-    }
-  
+  const payload = accessToken ? await verifyToken(accessToken) : null;
+  if (payload) return payload.sessionId;
 
   const refreshToken = cookieStore.get(REFRESH_COOKIE_NAME)?.value;
-  if (!refreshToken) {
-    return null;
-  }  const [sessionId, rawToken, ...extraParts] = refreshToken.split('.');
+  const session = refreshToken ? await findSessionByRefreshToken(refreshToken) : null;
+  if (!session) return null;
 
-  if (!sessionId || !rawToken || extraParts.length > 0) {
-    return null;
-  }
-
-  const session = await db.authSession.findUnique({
-    where: { id: sessionId },
-    select: {
-      id: true,
-      refreshTokenHash: true,
-      createdAt: true,
-      lastActivityAt: true,
-    },
-  });
-
-  if (!session?.refreshTokenHash) {
+  if (isSessionExpired(session)) {
+    await db.authSession.deleteMany({ where: { id: session.id } });
     return null;
   }
-
-  if (hashToken(rawToken) !== session.refreshTokenHash) {
-    return null;
-  }
-
- // 3. Validate absolute and idle expiration.
-      const absoluteExpired =
-        now.getTime() - session.createdAt.getTime() >=
-        SESSION_ABSOLUTE_TIMEOUT_MS;
-
-      const idleExpired =
-        now.getTime() - session.lastActivityAt.getTime() >=
-        SESSION_IDLE_TIMEOUT_MS;
-
-      if (absoluteExpired || idleExpired) {
-        await db.authSession.delete({
-          where: { id: session.id },
-        });
-
-        return null;
-      }
   return session.id;
 }
 
@@ -487,27 +407,9 @@ export async function revokeCurrentAuthSession(): Promise<void> {
       return;
     }
 
-    const [sessionId, rawToken, ...extraParts] = refreshToken.split('.');
-
-    if (!sessionId || !rawToken || extraParts.length > 0) {
-      return;
-    }
-
-    const session = await db.authSession.findUnique({
-      where: { id: sessionId },
-      select: {
-        id: true,
-        refreshTokenHash: true,
-      },
-    });
-
-    if (
-      session?.refreshTokenHash &&
-      hashToken(rawToken) === session.refreshTokenHash
-    ) {
-      await db.authSession.deleteMany({
-        where: { id: session.id },
-      });
+    const session = await findSessionByRefreshToken(refreshToken);
+    if (session) {
+      await db.authSession.deleteMany({ where: { id: session.id } });
     }
   } finally {
     await clearAuthCookies();
@@ -516,6 +418,24 @@ export async function revokeCurrentAuthSession(): Promise<void> {
 
 
 
+async function renewCurrentUser(refreshToken: string): Promise<UserSession | null> {
+  const result = await refreshSession(refreshToken);
+  switch (result.kind) {
+    case 'success':
+      await setAuthCookies(result.value.accessToken, result.value.refreshToken);
+      return result.value.user;
+    case 'concurrent':
+      return result.user;
+    case 'expired':
+    case 'reused':
+      await clearAuthCookies();
+      return null;
+    case 'invalid':
+      return null;
+  }
+}
+
+/** Call from route handlers only: it may renew the session, which sets cookies. */
 export async function getCurrentUser(): Promise<UserSession | null> {
   try {
     const cookieStore = await cookies();
@@ -524,8 +444,10 @@ export async function getCurrentUser(): Promise<UserSession | null> {
     const token = cookieStore.get(TOKEN_COOKIE_NAME)?.value;
     const payload = token ? await verifyToken(token) : null;
 
-    if (!payload?.userId || !payload.sessionId) {
-      return null;
+    if (!payload) {
+      // The access cookie lives 15 minutes; an active session outlives it.
+      const refreshToken = cookieStore.get(REFRESH_COOKIE_NAME)?.value;
+      return refreshToken ? await renewCurrentUser(refreshToken) : null;
     }
 
     const session = await db.authSession.findUnique({
@@ -563,10 +485,7 @@ export async function getCurrentUser(): Promise<UserSession | null> {
       return null;
     }
 
-    const activityThrottleMs = 5 * 60 * 1000;
-    const activityCutoff = new Date(
-      now.getTime() - activityThrottleMs
-    );
+    const activityCutoff = new Date(now.getTime() - ACTIVITY_WRITE_INTERVAL_MS);
 
     if (session.lastActivityAt <= activityCutoff) {
       await db.authSession.updateMany({
@@ -579,7 +498,7 @@ export async function getCurrentUser(): Promise<UserSession | null> {
       });
     }
 
-    return session.user;
+    return toUserSession(session.user);
   } catch (error) {
     logger.error('Error fetching current user', {error});
     return null;

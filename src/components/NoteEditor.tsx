@@ -1,23 +1,26 @@
 'use client';
 
-import React, { forwardRef, useState, useEffect, useLayoutEffect, useRef, useMemo, useImperativeHandle } from 'react';
-import { AlertCircle, ArrowLeft } from 'lucide-react';
+import React, { forwardRef, useCallback, useState, useEffect, useLayoutEffect, useRef, useImperativeHandle } from 'react';
+import type { Editor } from '@tiptap/react';
 
 import type { NoteItem } from './NoteList';
+import type { SaveNotePayload } from '@/hooks/useNotes';
+import { Button } from './ui/Button';
 import { MarkdownPreview } from './MarkdownPreview';
 import {
   EditorHeader,
   TagManager,
   MarkdownToolbar,
   RichTextEditor,
-  EditorEmptyState,
+  SaveStatus,
   DraftRecoveryBanner,
   SocialFeedbackBanner,
-  EditorActionFooter,
   type SocialDestination,
   type SocialPublishResult,
 } from './editor';
-import { applyMarkdownAction } from '@/lib/markdown-tools';
+import { createAutosaver, type Autosaver, type SaveStatus as Status } from '@/lib/autosave';
+import { calculateReadingMetrics } from '@/lib/markdown-tools';
+import { markdownToPlainText } from '@/lib/markdown-plain-text';
 import {
   saveDraftBackup,
   getDraftBackup,
@@ -28,50 +31,66 @@ import {
 import { toast } from '@/store/useToastStore';
 import { useAppStore } from '@/store/useAppStore';
 
+export interface NoteSnapshot {
+  title: string;
+  content: string;
+  tags: string[];
+}
+
 interface NoteEditorProps {
+  /** Null for a new note. Mount with a key per note: the note is only read on mount. */
   note: NoteItem | null;
-  onSaveNote: (updated: { id?: string; title: string; content: string; tags: string[]; isArchived: boolean; isDraft: false }) => Promise<void>;
-  onSaveDraft: (updated: { id?: string; title: string; content: string; tags: string[]; isArchived: false; isDraft: true }) => Promise<NoteItem>;
-  onDraftSaved: (note: NoteItem) => void;
-  onArchiveToggle: (id: string, currentArchived: boolean) => Promise<void>;
-  onDeleteNote: (id: string) => void;
+  /** Separates unsaved new-note backups of different people using the same browser. */
+  ownerKey: string;
+  isGuest: boolean;
+  onSave: (payload: SaveNotePayload) => Promise<NoteItem>;
+  onCreated: (id: string) => void;
+  onMoveToNotes: (id: string) => Promise<void>;
   onPublishToSocial: (noteId: string, accountIds: string[]) => Promise<SocialPublishResult[]>;
-  onBackMobile: () => void;
-  onOpenMobileSidebar?: () => void;
-  isNewNoteMode?: boolean;
-  isGuest?: boolean;
-  onOpenAuth?: () => void;
+  onBack: () => void;
+  onOpenAuth: () => void;
 }
 
 export interface NoteEditorHandle {
-  saveDraftIfDirty: () => Promise<boolean>;
+  flush: () => Promise<boolean>;
+  getSnapshot: () => NoteSnapshot;
 }
+
+const isBlank = ({ title, content, tags }: NoteSnapshot) => !title.trim() && !content.trim() && !tags.length;
 
 export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function NoteEditor({
   note,
-  onSaveNote,
-  onSaveDraft,
-  onDraftSaved,
-  onArchiveToggle,
-  onDeleteNote,
+  ownerKey,
+  isGuest,
+  onSave,
+  onCreated,
+  onMoveToNotes,
   onPublishToSocial,
-  onBackMobile,
-  onOpenMobileSidebar,
-  isNewNoteMode = false,
-  isGuest = false,
+  onBack,
   onOpenAuth,
-}: NoteEditorProps, ref) {
-  const [title, setTitle] = useState('');
-  const [content, setContent] = useState('');
-  const [tags, setTags] = useState<string[]>([]);
+}, ref) {
+  const newNoteBackupKey = `new_note_${ownerKey}`;
+  const [snapshot, setSnapshot] = useState<NoteSnapshot>(() => ({
+    title: note?.title ?? '',
+    content: note?.content ?? '',
+    tags: note?.tags ?? [],
+  }));
+  const { title, content, tags } = snapshot;
+  const [noteId, setNoteId] = useState(note?.id ?? null);
   const [tagInput, setTagInput] = useState('');
-  const [isArchived, setIsArchived] = useState(false);
   const [mode, setMode] = useState<'edit' | 'preview'>('edit');
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const [status, setStatus] = useState<Status>('idle');
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [recoveredBackup, setRecoveredBackup] = useState<LocalDraftBackup | null>(() => {
+    const backup = getDraftBackup(note?.id ?? newNoteBackupKey);
+    if (!backup) return null;
+    if (!note) return backup;
+    const differs = backup.content !== note.content || backup.title !== note.title ||
+      JSON.stringify(backup.tags) !== JSON.stringify(note.tags);
+    return differs && isBackupNewer(backup, note.updatedAt) ? backup : null;
+  });
 
-  // Form Validation states
-  const [titleError, setTitleError] = useState<string | null>(null);
-  const [contentError, setContentError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
   const [socialDestinations, setSocialDestinations] = useState<SocialDestination[]>([]);
   const [selectedDestinationIds, setSelectedDestinationIds] = useState<string[]>([]);
   const [socialPickerOpen, setSocialPickerOpen] = useState(false);
@@ -79,38 +98,105 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
   const [publishingToSocial, setPublishingToSocial] = useState(false);
   const [socialResults, setSocialResults] = useState<SocialPublishResult[]>([]);
   const [socialError, setSocialError] = useState<string | null>(null);
-  const [draftId, setDraftId] = useState<string>();
-  const [recoveredBackup, setRecoveredBackup] = useState<LocalDraftBackup | null>(null);
 
   const titleInputRef = useRef<HTMLInputElement>(null);
-  const contentInputRef = useRef<HTMLTextAreaElement>(null);
-  const richEditorRef = useRef<HTMLDivElement>(null);
   const socialTriggerRef = useRef<HTMLButtonElement>(null);
   const socialPickerRef = useRef<HTMLDivElement>(null);
-  const loadedNoteIdRef = useRef<string | null>(null);
-  const handleSaveRef = useRef<() => void>(() => {});
-  const onBackMobileRef = useRef(onBackMobile);
-  onBackMobileRef.current = onBackMobile;
+  const snapshotRef = useRef(snapshot);
+  const noteIdRef = useRef(noteId);
+  const mountedRef = useRef(true);
+  const callbacksRef = useRef({ onSave, onCreated, onBack });
+  callbacksRef.current = { onSave, onCreated, onBack };
 
-  const handleContentKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (!contentInputRef.current) return;
-    if (e.metaKey || e.ctrlKey) {
-      if (e.key.toLowerCase() === 'b') {
-        e.preventDefault();
-        const updated = applyMarkdownAction(contentInputRef.current, 'bold');
-        setContent(updated);
-      } else if (e.key.toLowerCase() === 'i') {
-        e.preventDefault();
-        const updated = applyMarkdownAction(contentInputRef.current, 'italic');
-        setContent(updated);
-      } else if (e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        const updated = applyMarkdownAction(contentInputRef.current, 'link');
-        setContent(updated);
+  // ── Autosave ──────────────────────────────────────────────────────────────
+  const autosaverRef = useRef<Autosaver<NoteSnapshot> | null>(null);
+  autosaverRef.current ??= createAutosaver<NoteSnapshot>({
+    save: async (value) => {
+      // Clearing a note that was never saved leaves nothing to create.
+      if (!noteIdRef.current && isBlank(value)) return;
+      const backupKey = noteIdRef.current ?? newNoteBackupKey;
+      const saved = await callbacksRef.current.onSave({ id: noteIdRef.current ?? undefined, ...value });
+      if (!autosaverRef.current?.hasPending() || !noteIdRef.current) clearDraftBackup(backupKey);
+      if (noteIdRef.current) return;
+      noteIdRef.current = saved.id;
+      if (autosaverRef.current?.hasPending()) saveDraftBackup(saved.id, snapshotRef.current);
+      if (mountedRef.current) {
+        setNoteId(saved.id);
+        callbacksRef.current.onCreated(saved.id);
       }
-    }
-  };
+    },
+    onStatus: (next, error) => {
+      if (mountedRef.current) {
+        setStatus(next);
+        setSaveError(next === 'error' && error instanceof Error ? error.message : null);
+      } else if (next === 'error') {
+        toast.error('A note could not be saved. Reopen it to restore your changes.', 8000);
+      }
+    },
+  });
+  const autosaver = autosaverRef.current;
 
+  const updateNote = useCallback((change: Partial<NoteSnapshot>) => {
+    const next = { ...snapshotRef.current, ...change };
+    snapshotRef.current = next;
+    setSnapshot(next);
+    saveDraftBackup(noteIdRef.current ?? newNoteBackupKey, next);
+    autosaver.schedule(next);
+  }, [autosaver, newNoteBackupKey]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const saveNow = () => { void autosaver.flush(); };
+    const handleVisibility = () => { if (document.visibilityState === 'hidden') saveNow(); };
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!autosaver.hasPending()) return;
+      saveNow();
+      event.preventDefault();
+    };
+    window.addEventListener('online', saveNow);
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      mountedRef.current = false;
+      window.removeEventListener('online', saveNow);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      saveNow();
+    };
+  }, [autosaver]);
+
+  useImperativeHandle(ref, () => ({
+    flush: () => autosaver.flush(),
+    getSnapshot: () => snapshotRef.current,
+  }), [autosaver]);
+
+  useEffect(() => {
+    if (!note) titleInputRef.current?.focus();
+    // Only when the editor opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const isZenMode = useAppStore((state) => state.isZenMode);
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        void autosaver.flush();
+      } else if (event.key === 'Escape' && !isZenMode) {
+        if (window.innerWidth < 768) {
+          event.preventDefault();
+          callbacksRef.current.onBack();
+        } else {
+          document.getElementById(`note-item-${noteIdRef.current}`)?.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [autosaver, isZenMode]);
+
+  // ── Social publishing ─────────────────────────────────────────────────────
   useLayoutEffect(() => {
     if (!socialPickerOpen) {
       setSocialPickerPosition(null);
@@ -176,62 +262,8 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
     };
   }, [socialPickerOpen]);
 
-  // Sync state when selected note changes
   useEffect(() => {
-    if (!note) {
-      loadedNoteIdRef.current = null;
-      setRecoveredBackup(null);
-      return;
-    }
-    if (loadedNoteIdRef.current === note.id) return;
-
-    loadedNoteIdRef.current = note.id;
-    const initialTitle = note.title || '';
-    const initialContent = note.content || '';
-    const initialTags = Array.isArray(note.tags) ? note.tags : [];
-
-    setTitle(initialTitle);
-    setContent(initialContent);
-    setTags(initialTags);
-    setIsArchived(note.isArchived || false);
-    setDraftId(note.id);
-    setTitleError(null);
-    setContentError(null);
-
-    // Check for offline backup newer than remote note
-    const backup = getDraftBackup(note.id);
-    if (backup && isBackupNewer(backup, note.updatedAt)) {
-      if (backup.content !== initialContent || backup.title !== initialTitle) {
-        setRecoveredBackup(backup);
-      } else {
-        setRecoveredBackup(null);
-      }
-    } else {
-      setRecoveredBackup(null);
-    }
-  }, [note?.id, note?.title, note?.content, note?.tags, note?.isArchived, note?.updatedAt]);
-
-  useEffect(() => {
-    if (isNewNoteMode) {
-      setTitle('');
-      setContent('');
-      setTags([]);
-      setIsArchived(false);
-      setDraftId(undefined);
-      setTitleError(null);
-      setContentError(null);
-
-      const backup = getDraftBackup('new_note');
-      if (backup && (backup.title.trim() || backup.content.trim())) {
-        setRecoveredBackup(backup);
-      } else {
-        setRecoveredBackup(null);
-      }
-    }
-  }, [isNewNoteMode]);
-
-  useEffect(() => {
-    if (isGuest || !note) {
+    if (isGuest || !noteId) {
       setSocialDestinations([]);
       setSelectedDestinationIds([]);
       return;
@@ -253,193 +285,17 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
     return () => {
       cancelled = true;
     };
-  }, [isGuest, note?.id]);
-
-  // Focus title input on new note
-  useEffect(() => {
-    if (isNewNoteMode) {
-      titleInputRef.current?.focus();
-    }
-  }, [isNewNoteMode]);
-
-  // Save Keyboard Shortcut (Cmd+S / Ctrl+S)
-  const isZenMode = useAppStore((state) => state.isZenMode);
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        handleSaveRef.current();
-      } else if (e.key === 'Escape' && !isZenMode) {
-        if (window.innerWidth < 768) {
-          e.preventDefault();
-          onBackMobileRef.current();
-        } else if (note?.id) {
-          const activeItem = document.getElementById(`note-item-${note.id}`);
-          if (activeItem) {
-            e.preventDefault();
-            activeItem.focus();
-          }
-        }
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isZenMode, note?.id]);
-
-  const handleAddTag = () => {
-    const trimmed = tagInput.trim().replace(/^#/, '');
-    if (trimmed && !tags.includes(trimmed)) {
-      setTags([...tags, trimmed]);
-      setTagInput('');
-    }
-  };
-
-  const handleTagInputKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' || e.key === ',') {
-      e.preventDefault();
-      handleAddTag();
-    }
-  };
-
-  const handleRemoveTag = (tagToRemove: string) => {
-    setTags(tags.filter((t) => t !== tagToRemove));
-  };
-
-  // Memoized character and word count calculations
-  const { charCount, wordCount } = useMemo(() => {
-    const trimmed = content.trim();
-    return {
-      charCount: content.length,
-      wordCount: trimmed ? trimmed.split(/\s+/).length : 0,
-    };
-  }, [content]);
-
-  // Dirty tracking: Save is only enabled when content differs from the saved note
-  const isDirty = useMemo(() => {
-    if (isNewNoteMode) return Boolean(title || content || tags.length);
-    if (!note) return false;
-    const tagsChanged = JSON.stringify(tags) !== JSON.stringify(Array.isArray(note.tags) ? note.tags : []);
-    return title !== (note.title || '') || content !== (note.content || '') || tagsChanged;
-  }, [isNewNoteMode, note, title, content, tags]);
-
-  // Auto-backup to localStorage on keystroke (debounced 300ms)
-  useEffect(() => {
-    if (!isDirty) return;
-    const key = note?.id ?? (isNewNoteMode ? 'new_note' : null);
-    const timer = setTimeout(() => {
-      saveDraftBackup(key, { title, content, tags });
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [title, content, tags, isDirty, note?.id, isNewNoteMode]);
-
-  const handleRestoreBackup = () => {
-    if (!recoveredBackup) return;
-    setTitle(recoveredBackup.title);
-    setContent(recoveredBackup.content);
-    setTags(recoveredBackup.tags);
-    setRecoveredBackup(null);
-    toast.info('Restored unsaved local backup');
-  };
-
-  const handleDiscardBackup = () => {
-    const key = note?.id ?? (isNewNoteMode ? 'new_note' : null);
-    clearDraftBackup(key);
-    setRecoveredBackup(null);
-    toast.info('Discarded local backup');
-  };
-
-  const validateForm = () => {
-    let isValid = true;
-    if (!title.trim()) {
-      setTitleError('Title is required to save note.');
-      isValid = false;
-    } else {
-      setTitleError(null);
-    }
-
-    if (!content.trim()) {
-      setContentError('Content cannot be blank.');
-      isValid = false;
-    } else {
-      setContentError(null);
-    }
-
-    return isValid;
-  };
-
-  const saveDraft = async (showSuccess: boolean, openDraft = false): Promise<boolean> => {
-    if (isGuest) {
-      onOpenAuth?.();
-      return false;
-    }
-
-    setSaving(true);
-    try {
-      const savedDraft = await onSaveDraft({
-        id: note?.id ?? draftId,
-        title,
-        content,
-        tags,
-        isArchived: false,
-        isDraft: true,
-      });
-      setDraftId(savedDraft.id);
-      clearDraftBackup(note?.id ?? draftId ?? (isNewNoteMode ? 'new_note' : null));
-      setRecoveredBackup(null);
-      if (openDraft) onDraftSaved(savedDraft);
-      if (showSuccess) {
-        toast.success('Draft saved successfully.');
-      }
-      return true;
-    } catch {
-      toast.error('Cloud save failed — changes saved to offline backup');
-      return false;
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleSave = async () => {
-    if (!validateForm()) {
-      if (!isGuest) {
-        const saved = await saveDraft(false, true);
-        if (saved) {
-          toast.info('Saved as draft. Add required fields before publishing.');
-        }
-      }
-      return;
-    }
-    setSaving(true);
-
-    try {
-      await onSaveNote({
-        id: note?.id ?? draftId,
-        title: title.trim(),
-        content: content.trim(),
-        tags,
-        isArchived,
-        isDraft: false,
-      });
-      clearDraftBackup(note?.id ?? draftId ?? (isNewNoteMode ? 'new_note' : null));
-      setRecoveredBackup(null);
-      toast.success('Note published successfully.');
-    } catch {
-      toast.error('Network drop — note preserved in local backup');
-    } finally {
-      setSaving(false);
-    }
-  };
-  handleSaveRef.current = handleSave;
+  }, [isGuest, noteId]);
 
   const handlePublishToSocial = async () => {
-    if (!note || isNewNoteMode || isDirty || !title.trim() || !content.trim() || !selectedDestinationIds.length) return;
+    if (!noteId || !title.trim() || !content.trim() || !selectedDestinationIds.length) return;
     setPublishingToSocial(true);
     setSocialResults([]);
     setSocialError(null);
     try {
-      const results = await onPublishToSocial(note.id, selectedDestinationIds);
-      setSocialResults(results);
+      // The server posts its stored copy, so it has to be current.
+      if (!(await autosaver.flush())) throw new Error('Your latest changes are not saved yet, so nothing was published.');
+      setSocialResults(await onPublishToSocial(noteId, selectedDestinationIds));
     } catch (error) {
       setSocialError(error instanceof Error ? error.message : 'Could not publish to selected social destinations.');
     } finally {
@@ -461,29 +317,33 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
     setSocialResults([]);
   };
 
-  useImperativeHandle(ref, () => ({
-    saveDraftIfDirty: () => {
-      if (saving) return Promise.resolve(false);
-      return isDirty ? saveDraft(false) : Promise.resolve(true);
-    },
-  }));
+  const handleAddTag = () => {
+    const tag = tagInput.trim().replace(/^#/, '');
+    setTagInput('');
+    if (tag && !tags.includes(tag)) updateNote({ tags: [...tags, tag] });
+  };
 
-  if (!note && !isNewNoteMode) {
-    return <EditorEmptyState isGuest={isGuest} onOpenAuth={onOpenAuth} />;
-  }
+  const handleRestoreBackup = () => {
+    if (!recoveredBackup) return;
+    updateNote({ title: recoveredBackup.title, content: recoveredBackup.content, tags: recoveredBackup.tags });
+    setRecoveredBackup(null);
+  };
+
+  const handleDiscardBackup = () => {
+    clearDraftBackup(noteIdRef.current ?? newNoteBackupKey);
+    setRecoveredBackup(null);
+  };
+
+  const { words } = calculateReadingMetrics(markdownToPlainText(content));
 
   return (
     <div className="flex-1 flex flex-col h-full w-full bg-(--bg-main) overflow-hidden" aria-label="Note Editor View">
-      {/* Top Action Bar */}
       <EditorHeader
-        note={note}
         mode={mode}
         onSetMode={setMode}
-        isGuest={isGuest}
-        onOpenAuth={onOpenAuth}
-        isNewNoteMode={isNewNoteMode}
-        isDirty={isDirty}
-        saving={saving}
+        onBack={onBack}
+        canPublish={Boolean(noteId)}
+        onRequestPublish={isGuest ? onOpenAuth : () => setSocialPickerOpen((open) => !open)}
         title={title}
         content={content}
         socialDestinations={socialDestinations}
@@ -493,135 +353,65 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
         publishingToSocial={publishingToSocial}
         socialTriggerRef={socialTriggerRef}
         socialPickerRef={socialPickerRef}
-        onToggleSocialPicker={() => setSocialPickerOpen((open) => !open)}
         onToggleDestination={toggleDestination}
         onToggleAllDestinations={toggleAllDestinations}
         allEligibleSelected={allEligibleSelected}
         onPublishToSocial={() => void handlePublishToSocial()}
       />
 
-      {/* Offline Draft Recovery Banner */}
       {recoveredBackup && (
-        <DraftRecoveryBanner
-          backup={recoveredBackup}
-          onRestore={handleRestoreBackup}
-          onDiscard={handleDiscardBackup}
-        />
+        <DraftRecoveryBanner backup={recoveredBackup} onRestore={handleRestoreBackup} onDiscard={handleDiscardBackup} />
+      )}
+      <SocialFeedbackBanner results={socialResults} error={socialError} />
+      {note?.isDraft && (
+        <div className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-(--border-color) bg-(--bg-surface) px-4 py-2 text-sm text-(--text-muted)">
+          <span>This note is in Drafts.</span>
+          <Button variant="link" onClick={() => void onMoveToNotes(note.id)}>Move to notes</Button>
+        </div>
       )}
 
-      {/* Social Feedback / Error Banners */}
-      <SocialFeedbackBanner
-        results={socialResults}
-        error={socialError}
-      />
-
-      {/* Mobile Back Navigation Sub-Bar */}
-      <div className="px-4 py-2 bg-(--bg-card) border-b border-(--border-color) flex items-center justify-between md:hidden shrink-0">
-        <button
-          onClick={onBackMobile}
-          className="flex items-center space-x-2 text-xs font-bold text-(--primary) hover:underline btn-interactive focus-ring"
-          aria-label="Back to note list"
-        >
-          <ArrowLeft className="w-5 h-5" />
-          <span>Notes</span>
-        </button>
-      </div>
-
-      {/* Main Scrollable Editor Area */}
-      <div className="flex-1 overflow-y-auto p-6 space-y-6 max-w-4xl w-full mx-auto">
-        {/* Title Input */}
-        <div className="space-y-1">
-          <label htmlFor="note-title-input" className="sr-only">
-            Note Title
-          </label>
+      <div className="flex-1 overflow-y-auto">
+        <div className="mx-auto w-full max-w-[72ch] px-5 pb-24 pt-6 md:pt-10">
           <input
             ref={titleInputRef}
-            id="note-title-input"
             type="text"
-            placeholder="Note Title..."
+            aria-label="Note title"
+            placeholder="Untitled"
+            maxLength={200}
             value={title}
-            onChange={(e) => {
-              setTitle(e.target.value);
-              if (titleError) setTitleError(null);
+            onChange={(event) => updateNote({ title: event.target.value })}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              editor?.commands.focus('start');
             }}
-            aria-invalid={titleError ? 'true' : 'false'}
-            aria-describedby={titleError ? 'title-error-msg' : undefined}
-            className={`w-full text-2xl sm:text-3xl font-extrabold bg-transparent border-b pb-2 text-(--text-main) placeholder-(--text-muted)/50 focus-ring transition-colors ${
-              titleError ? 'border-red-500 text-red-400' : 'border-(--border-color)'
-            }`}
+            className="min-h-11 w-full bg-transparent text-3xl font-bold tracking-tight text-(--text-main) placeholder-(--text-muted) outline-none"
           />
-          {titleError && (
-            <p id="title-error-msg" className="text-xs font-medium text-red-500 flex items-center space-x-1 pt-1">
-              <AlertCircle className="w-3.5 h-3.5" />
-              <span>{titleError}</span>
-            </p>
-          )}
-        </div>
-
-        {/* Tag Editor Section */}
-        <TagManager
-          tags={tags}
-          tagInput={tagInput}
-          onTagInputChange={setTagInput}
-          onAddTag={handleAddTag}
-          onRemoveTag={handleRemoveTag}
-          onKeyDown={handleTagInputKeyDown}
-        />
-
-        {/* Content Section (Edit vs Preview) */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs text-(--text-muted) pb-1">
-            <span className="font-semibold uppercase tracking-wider">Content</span>
-            <div className="flex items-center space-x-3">
-              <span>{wordCount} words</span>
-              <span>•</span>
-              <span>{charCount} characters</span>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4">
+            <TagManager
+              tags={tags}
+              tagInput={tagInput}
+              onTagInputChange={setTagInput}
+              onAddTag={handleAddTag}
+              onRemoveTag={(tag) => updateNote({ tags: tags.filter((candidate) => candidate !== tag) })}
+            />
+            <div className="flex items-center gap-3 text-xs text-(--text-muted)">
+              <SaveStatus status={status} error={saveError} onRetry={() => void autosaver.flush()} />
+              <span>{words} {words === 1 ? 'word' : 'words'}</span>
             </div>
           </div>
 
           {mode === 'edit' ? (
-            <div className={`border rounded-2xl overflow-hidden transition-colors bg-(--bg-surface) ${
-              contentError ? 'border-red-500 ring-1 ring-red-500/30' : 'border-(--border-color) focus-within:border-(--primary)'
-            }`}>
-              <MarkdownToolbar
-                editorRef={richEditorRef}
-                textareaRef={contentInputRef}
-                onContentChange={(newText) => {
-                  setContent(newText);
-                  if (contentError) setContentError(null);
-                }}
-              />
-              <RichTextEditor
-                editorRef={richEditorRef}
-                value={content}
-                onChange={(newText) => {
-                  setContent(newText);
-                  if (contentError) setContentError(null);
-                }}
-              />
-         
-              {contentError && (
-                <p id="content-error-msg" className="text-xs font-medium text-red-500 flex items-center space-x-1 p-3 pt-0">
-                  <AlertCircle className="w-3.5 h-3.5" />
-                  <span>{contentError}</span>
-                </p>
-              )}
-            </div>
+            <>
+              <div className="sticky top-0 z-10 mb-5 mt-2 bg-(--bg-main)">
+                <MarkdownToolbar editor={editor} />
+              </div>
+              <RichTextEditor value={content} onChange={(next) => updateNote({ content: next })} onEditorChange={setEditor} />
+            </>
           ) : (
-            <MarkdownPreview content={content} />
+            <MarkdownPreview content={content} className="mt-6" />
           )}
         </div>
-
-        {/* Action Buttons Below Content Area */}
-        <EditorActionFooter
-          note={note}
-          isNewNoteMode={isNewNoteMode}
-          isDirty={isDirty}
-          saving={saving}
-          onSaveDraft={() => void saveDraft(true, true)}
-          onSaveNote={handleSave}
-        />
-
       </div>
     </div>
   );

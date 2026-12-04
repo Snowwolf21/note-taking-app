@@ -45,7 +45,7 @@ export function saveGuestSavedNote(input: {
 
   const note: NoteItem = {
     id,
-    title: input.title.trim() || 'Untitled Note',
+    title: input.title.trim(),
     content: input.content.trim(),
     tags: input.tags,
     isArchived: input.isArchived,
@@ -84,18 +84,35 @@ export function clearGuestSavedNotes(): void {
   localStorage.removeItem(GUEST_SAVED_NOTES_KEY);
 }
 
-/**
- * Migrates local guest notes to a newly authenticated account.
- * Calls /api/v1/notes for each note and returns the number of notes migrated.
- */
-export async function migrateGuestNotesToAccount(): Promise<number> {
-  const guestNotes = getGuestSavedNotes();
-  if (guestNotes.length === 0) return 0;
+let migrationInFlight: Promise<number> | null = null;
 
+/**
+ * Imports local guest notes into the signed-in account and returns how many were imported.
+ * A note leaves local storage only once the server has accepted it, so a failed import can be
+ * retried. Overlapping calls share one run so nothing is imported twice.
+ */
+export function migrateGuestNotesToAccount(): Promise<number> {
+  migrationInFlight ??= runMigration().finally(() => {
+    migrationInFlight = null;
+  });
+  return migrationInFlight;
+}
+
+async function runMigration(): Promise<number> {
   let migratedCount = 0;
-  for (const note of guestNotes) {
+  for (const note of getGuestSavedNotes()) {
     try {
-      const response = await fetch('/api/v1/notes', {
+      // Signing in with a password already moves guest notes on the server; importing those again
+      // would duplicate them. Anything the account cannot open still has to be imported.
+      const existing = await fetch(`/api/notes/${encodeURIComponent(note.id)}`);
+      if (existing.ok) {
+        deleteGuestSavedNote(note.id);
+        continue;
+      }
+      if (existing.status !== 404 && existing.status !== 403) {
+        throw new Error(`Lookup failed with status ${existing.status}`);
+      }
+      const response = await fetch('/api/notes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -106,16 +123,12 @@ export async function migrateGuestNotesToAccount(): Promise<number> {
           isDraft: false,
         }),
       });
-
-      if (response.ok) {
-        migratedCount++;
-      }
+      if (!response.ok) throw new Error(`Import failed with status ${response.status}`);
+      deleteGuestSavedNote(note.id);
+      migratedCount++;
     } catch (err) {
-      console.warn('[GuestMigration] Failed to migrate note:', note.title, err);
+      console.warn('[GuestMigration] Kept a guest note locally after a failed import:', err);
     }
   }
-
-  // Once migrated, clear local guest notes
-  clearGuestSavedNotes();
   return migratedCount;
 }

@@ -2,6 +2,7 @@
 
 import React, { Component, type ReactNode } from 'react';
 import { AlertCircle, Copy, RotateCcw, Check } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
 import { toast } from '@/store/useToastStore';
 
 interface Props {
@@ -49,7 +50,7 @@ export class EditorErrorBoundary extends Component<Props, State> {
     if (this.state.hasError) {
       return (
         <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-(--bg-main) space-y-5">
-          <div className="w-14 h-14 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 shadow-sm">
+          <div className="w-14 h-14 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-(--warning-text) shadow-sm">
             <AlertCircle className="w-7 h-7" />
           </div>
 
@@ -61,22 +62,16 @@ export class EditorErrorBoundary extends Component<Props, State> {
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-            <button
-              onClick={this.handleReset}
-              className="py-2 px-3.5 bg-(--primary) text-(--primary-contrast) text-xs font-bold rounded-xl btn-interactive focus-ring flex items-center space-x-1.5"
-            >
+            <Button onClick={this.handleReset}>
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Retry Render</span>
-            </button>
+            </Button>
 
             {this.props.fallbackRawContent && (
-              <button
-                onClick={this.handleCopyRaw}
-                className="py-2 px-3.5 bg-(--bg-surface) hover:bg-(--bg-surface-hover) border border-(--border-color) text-(--text-main) text-xs font-semibold rounded-xl transition-colors flex items-center space-x-1.5"
-              >
+              <Button variant="secondary" onClick={this.handleCopyRaw}>
                 {this.state.copied ? (
                   <>
-                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    <Check className="w-3.5 h-3.5 text-(--success-text)" />
                     <span>Copied!</span>
                   </>
                 ) : (
@@ -85,7 +80,7 @@ export class EditorErrorBoundary extends Component<Props, State> {
                     <span>Copy Raw Text</span>
                   </>
                 )}
-              </button>
+              </Button>
             )}
           </div>
         </div>

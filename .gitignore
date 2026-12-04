@@ -46,3 +46,8 @@ next-env.d.ts
 *.db-journal
 /prisma/dev.db
 /prisma/*.db
+*.env
+*.env.local
+# playwright
+/test-results/
+/playwright-report/

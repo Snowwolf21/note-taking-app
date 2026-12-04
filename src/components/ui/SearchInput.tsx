@@ -8,6 +8,7 @@ import React, {
   useImperativeHandle,
 } from 'react';
 import { Search, X } from 'lucide-react';
+import { Button } from './Button';
 
 export interface SearchInputProps
   extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'> {
@@ -42,38 +43,43 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(
 
     const [localValue, setLocalValue] = useState(value);
 
-    // Synchronize local input state with external value changes
+    // Adopt external changes, but not the echo of a value this input emitted itself: by the time it
+    // comes back the user may have typed more.
+    const lastEmittedRef = useRef(value);
     useEffect(() => {
+      if (value === lastEmittedRef.current) return;
+      lastEmittedRef.current = value;
       setLocalValue(value);
     }, [value]);
 
     // Debounce propagation of local value changes to onChange
     useEffect(() => {
       if (debounceMs <= 0) {
-        if (localValue !== value) {
+        if (localValue !== lastEmittedRef.current) {
+          lastEmittedRef.current = localValue;
           onChange(localValue);
         }
         return;
       }
 
       const timer = setTimeout(() => {
-        if (localValue !== value) {
+        if (localValue !== lastEmittedRef.current) {
+          lastEmittedRef.current = localValue;
           onChange(localValue);
         }
       }, debounceMs);
       return () => clearTimeout(timer);
-    }, [localValue, value, onChange, debounceMs]);
+    }, [localValue, onChange, debounceMs]);
 
     // Keyboard shortcut `/` to focus the search input
     useEffect(() => {
       if (!enableSlashShortcut) return;
 
       const handleGlobalKeyDown = (e: KeyboardEvent) => {
-        if (
-          e.key === '/' &&
-          document.activeElement?.tagName !== 'INPUT' &&
-          document.activeElement?.tagName !== 'TEXTAREA'
-        ) {
+        const isTyping = document.activeElement?.closest(
+          'input, textarea, select, [contenteditable="true"]',
+        );
+        if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !isTyping) {
           e.preventDefault();
           internalInputRef.current?.focus();
         }
@@ -85,6 +91,7 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(
 
     const handleClear = () => {
       setLocalValue('');
+      lastEmittedRef.current = '';
       onChange('');
       internalInputRef.current?.focus();
     };
@@ -111,7 +118,7 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(
     return (
       <div className={`relative ${containerClassName}`}>
         <Search
-          className="w-4 h-4 absolute left-3 top-3 text-(--text-muted) pointer-events-none"
+          className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-(--text-muted) pointer-events-none"
           aria-hidden="true"
         />
         <input
@@ -121,20 +128,21 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(
           value={localValue}
           onChange={(e) => setLocalValue(e.target.value)}
           onKeyDown={handleKeyDown}
-          className={`w-full pl-9 pr-8 py-2 text-sm bg-(--bg-card) border border-(--border-color) rounded-xl text-(--text-main) placeholder-(--text-muted) focus-ring transition-colors ${className}`}
+          className={`min-h-11 md:min-h-10 w-full pl-9 pr-12 py-2 text-base md:text-sm [&::-webkit-search-cancel-button]:hidden bg-(--bg-card) border border-(--border-color) rounded-xl text-(--text-main) placeholder-(--text-muted) focus-ring transition-colors ${className}`}
           aria-label={inputProps['aria-label'] || 'Search'}
           {...inputProps}
         />
         {Boolean(localValue) && (
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="icon-sm"
             onClick={handleClear}
-            className="absolute right-2.5 top-2.5 p-0.5 rounded-md text-(--text-muted) hover:text-(--text-main) hover:bg-(--bg-surface-hover) btn-interactive focus-ring"
+            className="absolute right-0.5 top-1/2 -translate-y-1/2 hover:scale-100"
             aria-label="Clear search"
             title="Clear search"
           >
-            <X className="w-3.5 h-3.5" />
-          </button>
+            <X className="h-4 w-4" aria-hidden="true" />
+          </Button>
         )}
       </div>
     );

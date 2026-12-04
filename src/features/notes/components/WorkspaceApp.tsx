@@ -2,31 +2,26 @@
 
 import { Suspense, useCallback, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import type { NoteEditorHandle } from '@/components/NoteEditor';
 import { useAuthLifecycle } from '@/features/auth/hooks/useAuthLifecycle';
 import { useIdleSession } from '@/features/auth/hooks/useIdleSession';
 import { AppDialogs } from '@/features/auth/components/AppDialogs';
+import { preloadEditorOnIntent } from '@/features/notes/components/lazy-editor';
 import { WorkspaceShell } from '@/features/notes/components/WorkspaceShell';
 import { useNoteActions } from '@/features/notes/hooks/useNoteActions';
 import { useNoteNavigation } from '@/features/notes/hooks/useNoteNavigation';
-import { useAppStore, type NotesView } from '@/store/useAppStore';
-import { useNotes } from '@/hooks/useNotes';
+import { useAppStore } from '@/store/useAppStore';
+import type { NoteItem } from '@/components/NoteList';
+import { refreshNoteLists, useNotes } from '@/hooks/useNotes';
 import { migrateGuestNotesToAccount } from '@/lib/guest-notes';
 import { toast } from '@/store/useToastStore';
 
-interface WorkspaceAppProps {
-  initialView?: NotesView;
-  initialNoteId?: string | null;
-  isNewNote?: boolean;
-}
-
-function WorkspaceAppContent({
-  initialView,
-  initialNoteId,
-  isNewNote,
-}: WorkspaceAppProps) {
+function WorkspaceAppContent() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const user = useAppStore((state) => state.user);
+  const authReady = useAppStore((state) => state.authReady);
   const setUser = useAppStore((state) => state.setUser);
   const colorTheme = useAppStore((state) => state.colorTheme);
   const setColorTheme = useAppStore((state) => state.setColorTheme);
@@ -49,8 +44,14 @@ function WorkspaceAppContent({
   const noteEditorRef = useRef<NoteEditorHandle>(null);
   const [sessionExpired, setSessionExpired] = useState(false);
 
+  const navigation = useNoteNavigation();
+  const { navigate, resetWorkspace } = navigation;
+
   const {
     notes,
+    selectedNote: loadedNote,
+    selectedNoteError,
+    retrySelectedNote,
     counts,
     isLoading: notesLoading,
     loadError: notesError,
@@ -58,11 +59,24 @@ function WorkspaceAppContent({
     saveNote,
     archiveToggle,
     deleteNote,
+    restoreNote,
     clearCachedNotes,
     hasNextPage,
     isFetchingNextPage,
     fetchNextPage,
-  } = useNotes({ enabled: true });
+  } = useNotes({
+    activeView: navigation.view,
+    activeTag: navigation.tag,
+    searchQuery: navigation.search,
+    selectedNoteId: navigation.noteId,
+    enabled: authReady,
+  });
+
+  // The open note must not disappear while it moves between the list and its own query.
+  const lastNoteRef = useRef<NoteItem | null>(null);
+  if (loadedNote) lastNoteRef.current = loadedNote;
+  const selectedNote = loadedNote ??
+    (!selectedNoteError && lastNoteRef.current?.id === navigation.noteId ? lastNoteRef.current : null);
 
   const onOAuthWorkspaceEntry = useCallback(() => {
     // OAuth callback entry
@@ -78,23 +92,11 @@ function WorkspaceAppContent({
 
   const onSessionExpired = useCallback(() => {
     clearCachedNotes();
+    resetWorkspace();
     setSessionExpired(true);
-  }, [clearCachedNotes]);
+  }, [clearCachedNotes, resetWorkspace]);
   
   const { broadcastExpired } = useIdleSession(onSessionExpired, user?.id);
-
-  const saveDraftBeforeLeaving = useCallback(
-    () => noteEditorRef.current?.saveDraftIfDirty() ?? Promise.resolve(true),
-    []
-  );
-
-  const navigation = useNoteNavigation({
-    isAuthenticated: Boolean(user),
-    saveDraftBeforeLeaving,
-    initialView,
-    initialNoteId,
-    isNewNote,
-  });
 
   const onExitWorkspace = useCallback(() => {
     setUser(null);
@@ -103,15 +105,37 @@ function WorkspaceAppContent({
 
   const actions = useNoteActions({
     user,
-    notes,
+    selectedNote,
+    editorRef: noteEditorRef,
     saveNote,
     archiveToggle,
     deleteNote,
+    restoreNote,
     clearCachedNotes,
-    saveDraftBeforeLeaving,
+    onNoteDeleted: (id) => {
+      if (id === navigation.noteId) navigate({ noteId: null, isNew: false }, { replace: true });
+    },
+    onNoteRestored: (note) => navigate({
+      view: note.isDraft ? 'drafts' : note.isArchived ? 'archived' : 'all',
+      noteId: note.id,
+      isNew: false,
+      tag: null,
+      search: '',
+    }),
     onExitWorkspace,
     broadcastExpired,
   });
+
+  const handleMoveToNotes = useCallback(async (id: string) => {
+    const snapshot = noteEditorRef.current?.getSnapshot();
+    if (!snapshot || !(await noteEditorRef.current?.flush())) return;
+    try {
+      await saveNote({ id, ...snapshot, isDraft: false });
+      navigate({ view: 'all', noteId: id });
+    } catch {
+      toast.error('Could not move the note. Please try again.');
+    }
+  }, [navigate, saveNote]);
 
   const noteCounts = useMemo(() => {
     const tagsMap: Record<string, number> = {};
@@ -126,21 +150,9 @@ function WorkspaceAppContent({
 
   const uniqueTags = useMemo(() => Object.keys(noteCounts.tagsMap).sort(), [noteCounts.tagsMap]);
 
-  const selectedNote = useMemo(
-    () => notes.find((note) => note.id === navigation.selectedNoteId) || null,
-    [navigation.selectedNoteId, notes]
-  );
-
   const handleExitGuest = useCallback(() => {
     router.push('/');
   }, [router]);
-
-  const handleDeleteRequest = useCallback(
-    (id: string) => {
-      setNoteToDeleteId(id);
-    },
-    [setNoteToDeleteId]
-  );
 
   const handleSelectColorTheme = useCallback(
     async (theme: string) => {
@@ -175,6 +187,8 @@ function WorkspaceAppContent({
       className="flex h-dvh overflow-hidden relative w-full bg-(--bg-main) text-(--text-main) transition-colors duration-150"
       data-theme={colorTheme}
       data-font={fontTheme}
+      onPointerOver={preloadEditorOnIntent}
+      onFocus={preloadEditorOnIntent}
     >
       <WorkspaceShell
         noteEditorRef={noteEditorRef}
@@ -192,26 +206,24 @@ function WorkspaceAppContent({
         onLoadMore={() => {
           void fetchNextPage();
         }}
-        activeView={navigation.activeView}
-        activeTag={navigation.activeTag}
-        searchQuery={navigation.searchQuery}
-        selectedNoteId={navigation.selectedNoteId}
+        activeView={navigation.view}
+        activeTag={navigation.tag}
+        searchQuery={navigation.search}
+        selectedNoteId={navigation.noteId}
         selectedNote={selectedNote}
-        isNewNoteMode={navigation.isNewNoteMode}
+        isNewNoteMode={navigation.isNew}
+        editorKey={navigation.editorKey}
+        authReady={authReady}
+        selectedNoteError={selectedNoteError}
+        onRetrySelectedNote={() => { void retrySelectedNote(); }}
         mobileSidebarOpen={mobileSidebarOpen}
         setMobileSidebarOpen={setMobileSidebarOpen}
-        isSettingsOpen={isSettingsOpen}
-        authModalOpen={authModal.isOpen}
-        forgotPasswordOpen={isForgotPasswordOpen}
-        noteToDeleteId={noteToDeleteId}
         onSelectView={navigation.handleSelectView}
         onSelectTag={navigation.handleSelectTag}
         onSearchChange={navigation.handleSearchChange}
         onSelectNote={navigation.handleSelectNote}
         onNewNote={navigation.handleNewNote}
-        onBackMobile={() => {
-          void navigation.handleBackMobile();
-        }}
+        onCloseNote={navigation.handleCloseNote}
         onOpenSettings={openSettings}
         onOpenAuth={openAuthModal}
         onLogout={() => {
@@ -219,11 +231,13 @@ function WorkspaceAppContent({
         }}
         onExitGuest={handleExitGuest}
         onSaveNote={actions.handleSaveNote}
-        onSaveDraft={actions.handleSaveDraft}
-        onDraftSaved={actions.handleDraftSaved}
+        onNoteCreated={navigation.handleNoteCreated}
+        onMoveToNotes={handleMoveToNotes}
         onArchiveToggle={actions.handleArchiveToggle}
         onPublishToSocial={actions.handlePublishToSocial}
-        onDeleteRequest={handleDeleteRequest}
+        onMoveToTrash={actions.handleMoveToTrash}
+        onRestoreNote={actions.handleRestore}
+        onDeleteForever={setNoteToDeleteId}
         logoutError={actions.logoutError}
       />
 
@@ -243,6 +257,8 @@ function WorkspaceAppContent({
         onSelectFontTheme={handleSelectFontTheme}
         onCloseAuth={closeAuthModal}
         onAuthSuccess={async (authenticatedUser) => {
+          await noteEditorRef.current?.flush();
+          resetWorkspace();
           setUser(authenticatedUser);
           setSessionExpired(false);
           setSessionExpiredFromAuth(false);
@@ -250,13 +266,13 @@ function WorkspaceAppContent({
           const migrated = await migrateGuestNotesToAccount();
           if (migrated > 0) {
             toast.success(`Imported ${migrated} guest note${migrated > 1 ? 's' : ''} to your account!`);
-            clearCachedNotes();
+            void refreshNoteLists(queryClient);
           }
         }}
         onOpenForgotPassword={openForgotPassword}
         onCloseForgotPassword={closeForgotPassword}
         onOpenLogin={() => openAuthModal('login')}
-        onDeleteConfirm={actions.handleDeleteConfirm}
+        onDeleteConfirm={actions.handleDeleteForever}
         onCloseDelete={() => setNoteToDeleteId(null)}
         onSessionSignIn={() => {
           setSessionExpired(false);
@@ -268,10 +284,10 @@ function WorkspaceAppContent({
   );
 }
 
-export function WorkspaceApp(props: WorkspaceAppProps) {
+export function WorkspaceApp() {
   return (
     <Suspense fallback={<div className="h-dvh w-full bg-(--bg-main)" />}>
-      <WorkspaceAppContent {...props} />
+      <WorkspaceAppContent />
     </Suspense>
   );
 }

@@ -1,40 +1,21 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './mock-api';
 
 test.describe('Guest User Journey', () => {
+  test.beforeEach(({ api }) => { api.signedIn = false; });
+
   test('navigates from landing page into guest workspace', async ({ page }) => {
     await page.goto('/');
-
-    // Verify landing page hero
-    await expect(page.locator('h1')).toContainText('Inkwell');
-
-    // Click explore workspace button
-    const exploreButton = page.getByRole('button', { name: /explore workspace/i });
-    await expect(exploreButton).toBeVisible();
-    await exploreButton.click();
-
-    // Should navigate into /notes
+    await expect(page.locator('h1')).toContainText('Publish it everywhere');
+    await page.getByRole('link', { name: 'Try it without an account' }).click();
     await expect(page).toHaveURL(/\/notes/);
-
-    // Verify sidebar and note list elements exist
-    await expect(page.getByRole('button', { name: /all notes/i })).toBeVisible();
+    await expect(page.getByRole('link', { name: /all notes/i })).toBeVisible();
   });
 
-  test('toggles between edit and markdown preview mode', async ({ page }) => {
-    await page.goto('/notes');
-
-    // If there is an existing note, select the first note
-    const firstNote = page.locator('button[aria-label*="Select note"]').first();
-    if (await firstNote.isVisible()) {
-      await firstNote.click();
-
-      // Look for Preview button
-      const previewButton = page.getByRole('button', { name: /preview/i });
-      if (await previewButton.isVisible()) {
-        await previewButton.click();
-
-        // Verify preview area is active
-        await expect(page.locator('[aria-label="Preview note"][aria-pressed="true"]')).toBeVisible();
-      }
-    }
+  test('toggles between edit and preview mode', async ({ page }) => {
+    await page.goto('/notes/a');
+    await page.getByRole('button', { name: 'Preview note' }).click();
+    await expect(page.getByRole('textbox', { name: 'Note content' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Edit note' }).click();
+    await expect(page.getByRole('textbox', { name: 'Note content' })).toBeVisible();
   });
 });

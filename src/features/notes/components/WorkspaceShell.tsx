@@ -1,18 +1,18 @@
 'use client';
 
-import dynamic from 'next/dynamic';
 import { Plus } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
 import { NoteList, type NoteItem } from '@/components/NoteList';
-import { NoteEditor, type NoteEditorHandle } from '@/components/NoteEditor';
+import type { NoteEditorHandle } from '@/components/NoteEditor';
+// Not from the '@/components/editor' index, which would pull the whole editor into this page.
+import { EditorEmptyState } from '@/components/editor/EditorEmptyState';
 import { EditorErrorBoundary } from '@/components/editor/EditorErrorBoundary';
+import { NoteUnavailable } from '@/components/editor/NoteUnavailable';
+import { LazyNoteEditor, LazyTrashedNote } from '@/features/notes/components/lazy-editor';
 import { Sidebar } from '@/components/Sidebar';
-import { useAppStore, type AuthUser, type NotesView } from '@/store/useAppStore';
-import type { NoteCounts } from '@/hooks/useNotes';
-
-const FloatingSettingsWidget = dynamic(
-  () => import('@/components/FloatingSettingsWidget').then((module) => module.FloatingSettingsWidget),
-  { ssr: false },
-);
+import { useAppStore, type AuthUser } from '@/store/useAppStore';
+import type { NotesView } from '@/lib/note-url';
+import { NoteNotFoundError, type NoteCounts, type SaveNotePayload } from '@/hooks/useNotes';
 
 interface WorkspaceShellProps {
   noteEditorRef: React.RefObject<NoteEditorHandle | null>;
@@ -34,23 +34,23 @@ interface WorkspaceShellProps {
   isNewNoteMode: boolean;
   mobileSidebarOpen: boolean;
   setMobileSidebarOpen: (open: boolean) => void;
-  isSettingsOpen: boolean;
-  authModalOpen: boolean;
-  forgotPasswordOpen: boolean;
-  noteToDeleteId: string | null;
   onSelectView: (view: NotesView) => void;
   onSelectTag: (tag: string | null) => void;
   onSearchChange: (query: string) => void;
   onSelectNote: (id: string) => void;
   onNewNote: () => void;
-  onBackMobile: () => void;
+  onCloseNote: () => void;
   onOpenSettings: () => void;
   onOpenAuth: (view?: 'login' | 'register' | 'changePassword') => void;
   onLogout: () => void;
   onExitGuest: () => void;
-  onSaveNote: (note: { id?: string; title: string; content: string; tags: string[]; isArchived: boolean; isDraft: false }) => Promise<void>;
-  onSaveDraft: (note: { id?: string; title: string; content: string; tags: string[]; isArchived: false; isDraft: true }) => Promise<NoteItem>;
-  onDraftSaved: (note: NoteItem) => void;
+  editorKey: string | null;
+  authReady: boolean;
+  selectedNoteError: Error | null;
+  onRetrySelectedNote: () => void;
+  onSaveNote: (payload: SaveNotePayload) => Promise<NoteItem>;
+  onNoteCreated: (id: string) => void;
+  onMoveToNotes: (id: string) => Promise<void>;
   onArchiveToggle: (id: string, currentArchived: boolean) => Promise<void>;
   onPublishToSocial: (noteId: string, accountIds: string[]) => Promise<Array<{
     accountId: string;
@@ -59,7 +59,9 @@ interface WorkspaceShellProps {
     status: string;
     message: string;
   }>>;
-  onDeleteRequest: (id: string) => void;
+  onMoveToTrash: (id: string) => void;
+  onRestoreNote: (id: string) => void;
+  onDeleteForever: (id: string) => void;
   logoutError: string | null;
 }
 
@@ -83,26 +85,28 @@ export function WorkspaceShell({
   isNewNoteMode,
   mobileSidebarOpen,
   setMobileSidebarOpen,
-  isSettingsOpen,
-  authModalOpen,
-  forgotPasswordOpen,
-  noteToDeleteId,
   onSelectView,
   onSelectTag,
   onSearchChange,
   onSelectNote,
   onNewNote,
-  onBackMobile,
+  onCloseNote,
   onOpenSettings,
   onOpenAuth,
   onLogout,
   onExitGuest,
+  editorKey,
+  authReady,
+  selectedNoteError,
+  onRetrySelectedNote,
   onSaveNote,
-  onSaveDraft,
-  onDraftSaved,
+  onNoteCreated,
+  onMoveToNotes,
   onArchiveToggle,
   onPublishToSocial,
-  onDeleteRequest,
+  onMoveToTrash,
+  onRestoreNote,
+  onDeleteForever,
   logoutError,
 }: WorkspaceShellProps) {
   const isZenMode = useAppStore((state) => state.isZenMode);
@@ -116,6 +120,7 @@ export function WorkspaceShell({
           tags={uniqueTags}
           activeTag={activeTag}
           onSelectTag={onSelectTag}
+          searchQuery={searchQuery}
           onNewNote={onNewNote}
           onOpenSettings={onOpenSettings}
           user={user}
@@ -129,6 +134,7 @@ export function WorkspaceShell({
         />
       )}
 
+      <main className="flex min-w-0 flex-1">
       {!isZenMode && (
         <NoteList
           notes={notes}
@@ -148,7 +154,9 @@ export function WorkspaceShell({
           onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
           isNewNoteMode={isNewNoteMode}
           onArchiveNote={onArchiveToggle}
-          onDeleteNote={onDeleteRequest}
+          onDeleteNote={onMoveToTrash}
+          onRestoreNote={onRestoreNote}
+          onDeleteForever={onDeleteForever}
           hasNextPage={hasNextPage}
           isFetchingNextPage={isFetchingNextPage}
           onLoadMore={onLoadMore}
@@ -160,44 +168,55 @@ export function WorkspaceShell({
           isZenMode || selectedNoteId !== null || isNewNoteMode ? 'flex' : 'hidden md:flex'
         }`}
       >
-        <EditorErrorBoundary fallbackRawContent={selectedNote?.content || ''}>
-          <NoteEditor
-            ref={noteEditorRef}
-            note={selectedNote}
-            onSaveNote={onSaveNote}
-            onSaveDraft={onSaveDraft}
-            onDraftSaved={onDraftSaved}
-            onArchiveToggle={onArchiveToggle}
-            onDeleteNote={onDeleteRequest}
-            onPublishToSocial={onPublishToSocial}
-            onBackMobile={onBackMobile}
-            onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
-            isNewNoteMode={isNewNoteMode}
-            isGuest={!user}
-            onOpenAuth={() => onOpenAuth('login')}
-          />
+        <EditorErrorBoundary key={editorKey} fallbackRawContent={selectedNote?.content || ''}>
+          {authReady && selectedNote?.deletedAt ? (
+            <LazyTrashedNote
+              note={{ ...selectedNote, deletedAt: selectedNote.deletedAt }}
+              onBack={onCloseNote}
+              onRestore={onRestoreNote}
+              onDeleteForever={onDeleteForever}
+            />
+          ) : editorKey && authReady && (selectedNote || isNewNoteMode) ? (
+            <LazyNoteEditor
+              key={editorKey}
+              ref={noteEditorRef}
+              note={selectedNote}
+              ownerKey={user?.id ?? 'guest'}
+              isGuest={!user}
+              onSave={onSaveNote}
+              onCreated={onNoteCreated}
+              onMoveToNotes={onMoveToNotes}
+              onPublishToSocial={onPublishToSocial}
+              onBack={onCloseNote}
+              onOpenAuth={() => onOpenAuth('register')}
+            />
+          ) : selectedNoteError ? (
+            <NoteUnavailable
+              isMissing={selectedNoteError instanceof NoteNotFoundError}
+              onBack={onCloseNote}
+              onRetry={onRetrySelectedNote}
+            />
+          ) : editorKey ? (
+            <p role="status" className="m-auto text-sm text-(--text-muted)">Opening note…</p>
+          ) : (
+            <EditorEmptyState onNewNote={onNewNote} />
+          )}
         </EditorErrorBoundary>
       </div>
 
       {!isZenMode && !(selectedNoteId !== null || isNewNoteMode || mobileSidebarOpen) && (
-        <button
-          type="button"
+        <Button
+          size="lg"
+          aria-label="Create new note"
+          data-opens-editor
           onClick={onNewNote}
-          className="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center space-x-2 rounded-full bg-(--primary) px-6 py-3.5 text-(--primary-contrast) shadow-2xl ring-2 ring-(--primary)/40 btn-interactive focus-ring md:hidden"
-          aria-label="Create New Note"
-          title="Create New Note"
+          className="fixed bottom-6 left-1/2 z-40 -translate-x-1/2 rounded-full shadow-2xl md:hidden"
+          leftIcon={<Plus className="h-5 w-5" aria-hidden="true" />}
         >
-          <Plus className="h-5 w-5" aria-hidden="true" />
-          <span className="text-sm font-bold">New Note</span>
-        </button>
+          New note
+        </Button>
       )}
-
-      {!isZenMode && (
-        <FloatingSettingsWidget
-          onOpenSettings={onOpenSettings}
-          isCovered={isSettingsOpen || authModalOpen || forgotPasswordOpen || Boolean(noteToDeleteId)}
-        />
-      )}
+      </main>
     </>
   );
 }

@@ -8,20 +8,20 @@ A full-stack note-taking web application built with **Next.js 15**, **React 19**
 
 - ✅ Public landing page with guest, sign-in, and account creation paths
 - ✅ Create, read, update, and delete notes
-- ✅ Save unfinished notes as drafts and publish them later
+- ✅ Notes save automatically as you type, with local recovery when a save fails
 - ✅ Archive / restore notes
-- ✅ Filter notes by tag and view (All / Archived / Drafts)
+- ✅ Trash: deleted notes can be restored for 30 days
+- ✅ Filter notes by tag and view (All / Archived / Drafts / Trash)
 - ✅ Real-time full-text search (title, content, tags)
 - ✅ 4 colour themes: Dark, Light, Sepia, Slate
 - ✅ 3 font themes: Sans-serif, Serif, Monospace
-- ✅ Edit / Preview mode with plain-text content and preserved whitespace
+- ✅ Rich-text editing (TipTap) stored as Markdown, with a preview mode
 - ✅ User authentication: Register, Login, Logout
 - ✅ Forgot password / Reset password flow (secure 6-digit PIN)
 - ✅ Multi-destination social publishing to Facebook Pages, X, LinkedIn, and Threads (requires per-provider access and app credentials)
 - ✅ Guest mode with demo notes (no sign-in required)
 - ✅ Fully responsive: Mobile, Tablet, Desktop
 - ✅ Keyboard shortcuts and visible focus indicators, with keyboard support for primary workflows
-- ✅ Draggable floating settings widget
 
 ---
 
@@ -73,7 +73,6 @@ src/
 │   ├── ForgotPasswordModal.tsx
 │   ├── SettingsModal.tsx     # Theme switcher
 │   ├── ConfirmModal.tsx      # Delete confirmation dialog
-│   └── FloatingSettingsWidget.tsx  # Draggable settings shortcut
 ├── features/
 │   ├── auth/                 # Auth/session hooks and shared dialogs
 │   └── notes/                # Note navigation/actions and workspace composition
@@ -93,13 +92,24 @@ The root route composes the landing page, workspace shell, feature hooks, and sh
 
 ### Notes and drafts
 
-Notes are stored per owner. Signed-in notes reference a user row; guest notes use a separate opaque guest-session ID, so they do not violate the user foreign key or appear to other guest sessions. Drafts use the same note record with `isDraft=true`, so saving a draft and publishing it later never creates duplicate notes. The editor offers separate **Save Draft** and **Save/Publish** actions. An incomplete publish attempt is saved as a draft; leaving the editor saves changed work as a draft, while leaving an untouched editor does not create a blank draft. Drafts are listed separately from regular and archived notes and require sign-in.
+Notes are stored per owner. Signed-in notes reference a user row; guest notes use a separate opaque guest-session ID, so they do not violate the user foreign key or appear to other guest sessions. Drafts use the same note record with `isDraft=true`, so saving a draft and publishing it later never creates duplicate notes. The editor autosaves: edits never change a note's archived or draft status, and a note may have no title. New notes are never drafts; existing drafts stay in the Drafts view, where **Move to notes** converts them. A failed save is shown in the editor and kept in local storage for recovery.
 
 The schema changes are in `prisma/migrations/20261007105000_add_note_drafts/migration.sql` and `prisma/migrations/20261007192000_add_guest_note_ownership/migration.sql`. Apply both migrations to the configured database before deploying code that uses drafts and guest ownership.
 
+### Trash
+
+Deleting a note sets `deletedAt` (migration `20261203140000_add_note_trash`; apply it before deploying). A note in the trash is read-only, cannot be published, and is left out of every other list, search and count.
+
+- `DELETE /api/notes/:id` moves a note to the trash. Repeating it changes nothing.
+- `PATCH /api/notes/:id` with `{ "restore": true }` brings it back with its archived or draft status and edit date.
+- `DELETE /api/notes/:id?permanent=true` deletes a note that is already in the trash for good.
+- `GET /api/notes?view=trash` lists the trash.
+
+Notes are deleted forever after 30 days (`TRASH_RETENTION_DAYS` in `src/lib/trash.ts`). There is no scheduler: expired notes are removed the next time their owner loads a note list.
+
 ### Social publishing
 
-The editor lets a signed-in user select one or more connected destinations, or **Select all** currently eligible destinations. The supported providers are Facebook Pages (not personal profiles), X, LinkedIn member profiles, and Threads profiles. Each destination receives an independent publish attempt and result; a failure on one provider does not undo posts that succeeded elsewhere. Unsaved edits must be saved first. Publishing does not alter the note or draft.
+The editor lets a signed-in user select one or more connected destinations, or **Select all** currently eligible destinations. The supported providers are Facebook Pages (not personal profiles), X, LinkedIn member profiles, and Threads profiles. Each destination receives an independent publish attempt and result; a failure on one provider does not undo posts that succeeded elsewhere. Pending edits are saved first, and Markdown is converted to plain text. Publishing does not alter the note.
 
 Before enabling a provider, create its developer app, configure its server-side credentials, register the callback URL, and obtain any required platform product access or App Review approval. All callback URLs use `{APP_URL}/api/social/{provider}/callback`, except LinkedIn, which keeps its existing `LINKEDIN_REDIRECT_URI` callback. Use a six-digit active LinkedIn REST API version and supported Facebook/Threads Graph API versions. X posting is pay-per-use. Facebook connects eligible Pages and requires Page publishing permissions; personal Facebook profiles are not supported.
 
@@ -119,18 +129,13 @@ The app has two distinct kinds of state, each managed separately:
 
 #### 1. Global UI State → Zustand (`useAppStore`)
 
-UI-only state that any component needs to read or set:
+The open note, view, tag and search live in the URL (`src/lib/note-url.ts`), never in the store. Zustand holds the remaining UI-only state:
 
-- `selectedNoteId` — which note is open in the editor
-- `isNewNoteMode` — whether a blank new note editor is showing
-- `activeView` (`all` | `archived` | `drafts`) — current list filter
-- `activeTag` — active tag pill filter
-- `searchQuery` — live search string
 - `user` — authenticated user object (`null` for guests)
 - Modal open/close flags (`isSettingsOpen`, `authModal`, etc.)
 
 **Why Zustand over React Context API?**
-React Context re-renders every consumer on any state change. Zustand subscriptions are granular — a component reading only `selectedNoteId` only re-renders when that specific slice changes. This is critical for performance in a note editor where typing must not trigger unrelated re-renders.
+React Context re-renders every consumer on any state change. Zustand subscriptions are granular — a component reading only `isZenMode` only re-renders when that specific slice changes. This is critical for performance in a note editor where typing must not trigger unrelated re-renders.
 
 #### 2. Server State → TanStack Query (`useNotes`)
 
@@ -186,6 +191,7 @@ Login    → db.user.findUnique (by email)
 
 Request  → cookies().get('auth_token')
          → jwtVerify (jose)
+         → if expired: rotate refresh_token and set new cookies (15-minute idle and 7-day limits apply)
          → db.user.findUnique (confirm user still exists)
          → return UserSession to API route handler
 ```

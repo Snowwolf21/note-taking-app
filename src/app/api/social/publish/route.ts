@@ -1,3 +1,4 @@
+import { markdownToPlainText } from '@/lib/markdown-plain-text';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
@@ -296,13 +297,13 @@ export async function POST(request: Request) {
         where: { userId: user.id, id: { in: parsed.data.accountIds } },
       }),
     ]);
-    if (!note || note.userId !== user.id) {
+    if (!note || note.userId !== user.id || note.deletedAt) {
       return NextResponse.json({ error: 'Note not found.' }, { status: 404 });
     }
     if (accounts.length !== new Set(parsed.data.accountIds).size) {
       return NextResponse.json({ error: 'One or more selected social destinations are no longer connected.' }, { status: 409 });
     }
-    const commentary = `${note.title.trim()}\n\n${note.content.trim()}`.trim();
+    const commentary = `${note.title.trim()}\n\n${markdownToPlainText(note.content)}`.trim();
     if (!note.title.trim() || !note.content.trim()) {
       return NextResponse.json({ error: 'A title and content are required before publishing.' }, { status: 400 });
     }

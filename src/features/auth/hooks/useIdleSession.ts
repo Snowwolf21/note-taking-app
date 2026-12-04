@@ -12,21 +12,11 @@ export function useIdleSession(
 ) {
   const channelRef = useRef<BroadcastChannel | null>(null);
   const setUser = useAppStore((state) => state.setUser);
-  const setActiveView = useAppStore((state) => state.setActiveView);
-  const setActiveTag = useAppStore((state) => state.setActiveTag);
-  const setSearchQuery = useAppStore((state) => state.setSearchQuery);
-  const setSelectedNoteId = useAppStore((state) => state.setSelectedNoteId);
-  const setIsNewNoteMode = useAppStore((state) => state.setIsNewNoteMode);
 
   const clearSession = useCallback(() => {
     setUser(null);
-    setActiveView('all');
-    setActiveTag(null);
-    setSearchQuery('');
-    setSelectedNoteId(null);
-    setIsNewNoteMode(false);
     onExpired();
-  }, [onExpired, setActiveTag, setActiveView, setIsNewNoteMode, setSearchQuery, setSelectedNoteId, setUser]);
+  }, [onExpired, setUser]);
 
   const broadcastExpired = useCallback(() => {
     channelRef.current?.postMessage({ type: 'expired' });

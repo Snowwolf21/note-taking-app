@@ -90,11 +90,42 @@ describe('Guest Notes Utility (Local-First Onboarding)', () => {
 
     expect(getGuestSavedNotes().length).toBe(2);
 
-    // Mock global fetch for /api/v1/notes
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) }));
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => (init ? { ok: true } : { ok: false, status: 404 })));
 
     const migrated = await migrateGuestNotesToAccount();
     expect(migrated).toBe(2);
     expect(getGuestSavedNotes().length).toBe(0);
+  });
+
+  it('keeps notes whose import failed so they can be retried', async () => {
+    saveGuestSavedNote({ id: 'ok', title: 'Imported', content: '', tags: [], isArchived: false });
+    saveGuestSavedNote({ id: 'bad', title: 'Rejected', content: '', tags: [], isArchived: false });
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => (init
+      ? { ok: !String(init.body).includes('Rejected'), status: 500 }
+      : { ok: false, status: 404 })));
+
+    expect(await migrateGuestNotesToAccount()).toBe(1);
+    expect(getGuestSavedNotes().map((note) => note.id)).toEqual(['bad']);
+  });
+
+  it('does not import twice when called concurrently', async () => {
+    saveGuestSavedNote({ title: 'Once', content: '', tags: [], isArchived: false });
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => (init ? { ok: true } : { ok: false, status: 404 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await Promise.all([migrateGuestNotesToAccount(), migrateGuestNotesToAccount()]);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+  });
+
+  it('skips notes the account already owns, and keeps them if that cannot be checked', async () => {
+    saveGuestSavedNote({ id: 'claimed', title: 'Claimed', content: '', tags: [], isArchived: false });
+    saveGuestSavedNote({ id: 'unknown', title: 'Unknown', content: '', tags: [], isArchived: false });
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) =>
+      url.endsWith('claimed') ? { ok: true } : { ok: false, status: 500 });
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await migrateGuestNotesToAccount()).toBe(0);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+    expect(getGuestSavedNotes().map((note) => note.id)).toEqual(['unknown']);
   });
 });

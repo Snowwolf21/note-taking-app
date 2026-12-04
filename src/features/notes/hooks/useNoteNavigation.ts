@@ -1,134 +1,64 @@
 'use client';
 
-import { useCallback, useEffect } from 'react';
-import { useRouter, useSearchParams, useParams, usePathname } from 'next/navigation';
-import { useAppStore, type NotesView } from '@/store/useAppStore';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { usePathname, useSearchParams } from 'next/navigation';
+import { useAppStore } from '@/store/useAppStore';
+import { buildNoteUrl, parseNoteLocation, type NoteLocation, type NotesView } from '@/lib/note-url';
 
-interface UseNoteNavigationOptions {
-  isAuthenticated: boolean;
-  saveDraftBeforeLeaving: () => Promise<boolean>;
-  initialView?: NotesView;
-  initialNoteId?: string | null;
-  isNewNote?: boolean;
-}
-
-export function useNoteNavigation({
-  isAuthenticated,
-  saveDraftBeforeLeaving,
-  initialView,
-  initialNoteId,
-  isNewNote,
-}: UseNoteNavigationOptions) {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const routeParams = useParams<{ id?: string }>();
+/**
+ * The URL is the only source of truth for what the workspace shows. Navigation uses the History API,
+ * which Next.js keeps in sync with usePathname/useSearchParams, so the workspace (and the editor's
+ * focus) is not remounted when the URL changes.
+ */
+export function useNoteNavigation() {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const location = useMemo(
+    () => parseNoteLocation(pathname ?? '/notes', searchParams ?? new URLSearchParams()),
+    [pathname, searchParams],
+  );
+  const locationRef = useRef(location);
+  locationRef.current = location;
 
-  const activeView = useAppStore((state) => state.activeView);
-  const activeTag = useAppStore((state) => state.activeTag);
-  const searchQuery = useAppStore((state) => state.searchQuery);
-  const selectedNoteId = useAppStore((state) => state.selectedNoteId);
-  const isNewNoteMode = useAppStore((state) => state.isNewNoteMode);
-  const setActiveView = useAppStore((state) => state.setActiveView);
-  const setActiveTag = useAppStore((state) => state.setActiveTag);
-  const setSearchQuery = useAppStore((state) => state.setSearchQuery);
-  const setSelectedNoteId = useAppStore((state) => state.setSelectedNoteId);
-  const setIsNewNoteMode = useAppStore((state) => state.setIsNewNoteMode);
   const openAuthModal = useAppStore((state) => state.openAuthModal);
   const openSettings = useAppStore((state) => state.openSettings);
 
-  // Sync route / path params on load and URL changes
+  const modal = searchParams?.get('modal');
+  const modalMode = searchParams?.get('mode');
   useEffect(() => {
-    if (initialView && initialView !== activeView) {
-      setActiveView(initialView);
-    } else if (pathname) {
-      if (pathname.startsWith('/drafts') && activeView !== 'drafts') {
-        setActiveView('drafts');
-      } else if (pathname.startsWith('/archived') && activeView !== 'archived') {
-        setActiveView('archived');
-      } else if (pathname.startsWith('/notes') && activeView !== 'all') {
-        setActiveView('all');
-      }
+    if (modal === 'settings') openSettings();
+    if (modal === 'auth') {
+      openAuthModal(modalMode === 'register' || modalMode === 'changePassword' ? modalMode : 'login');
     }
+  }, [modal, modalMode, openAuthModal, openSettings]);
 
-    const noteIdParam = routeParams?.id ?? initialNoteId;
-    if (noteIdParam) {
-      if (noteIdParam === 'new' || isNewNote) {
-        setIsNewNoteMode(true);
-        setSelectedNoteId(null);
-      } else if (noteIdParam !== selectedNoteId) {
-        setSelectedNoteId(noteIdParam);
-        setIsNewNoteMode(false);
-      }
-    }
+  const navigate = useCallback((change: Partial<NoteLocation>, options: { replace?: boolean } = {}) => {
+    const url = buildNoteUrl({ ...locationRef.current, ...change });
+    if (options.replace) window.history.replaceState(null, '', url);
+    else window.history.pushState(null, '', url);
+  }, []);
 
-    // Query parameters: tag, search, modal
-    if (searchParams) {
-      const tagFromQuery = searchParams.get('tag');
-      if (tagFromQuery && tagFromQuery !== activeTag) {
-        setActiveTag(tagFromQuery);
-      }
+  // The editor instance must survive a new note receiving its id on the first autosave.
+  const [newNote, setNewNote] = useState<{ sequence: number; savedId: string | null }>({ sequence: 0, savedId: null });
+  const editorKey = location.isNew || (location.noteId && location.noteId === newNote.savedId)
+    ? `new-${newNote.sequence}`
+    : location.noteId;
 
-      const searchFromQuery = searchParams.get('search');
-      if (searchFromQuery && searchFromQuery !== searchQuery) {
-        setSearchQuery(searchFromQuery);
-      }
+  const handleNewNote = useCallback(() => {
+    setNewNote(({ sequence }) => ({ sequence: sequence + 1, savedId: null }));
+    navigate({ view: 'all', noteId: null, isNew: true, tag: null, search: '' });
+  }, [navigate]);
 
-      const modalFromQuery = searchParams.get('modal');
-      if (modalFromQuery === 'settings') {
-        openSettings();
-      } else if (modalFromQuery === 'auth') {
-        const mode = searchParams.get('mode') as 'login' | 'register' | 'changePassword' | null;
-        openAuthModal(mode || 'login');
-      }
-    }
-  }, [
-    activeTag,
-    activeView,
-    initialNoteId,
-    initialView,
-    isNewNote,
-    openAuthModal,
-    openSettings,
-    pathname,
-    routeParams?.id,
-    searchParams,
-    searchQuery,
-    selectedNoteId,
-    setActiveTag,
-    setActiveView,
-    setIsNewNoteMode,
-    setSearchQuery,
-    setSelectedNoteId,
-  ]);
-
-  const handleNewNote = useCallback(async () => {
-    if (!(await saveDraftBeforeLeaving())) return;
-    if (!isAuthenticated) {
-      openAuthModal('login');
-      return;
-    }
-    setActiveView('all');
-    setActiveTag(null);
-    setSelectedNoteId(null);
-    setIsNewNoteMode(true);
-    router.push('/notes/new');
-  }, [
-    isAuthenticated,
-    openAuthModal,
-    router,
-    saveDraftBeforeLeaving,
-    setActiveTag,
-    setActiveView,
-    setIsNewNoteMode,
-    setSelectedNoteId,
-  ]);
+  const handleNoteCreated = useCallback((id: string) => {
+    setNewNote((current) => ({ ...current, savedId: id }));
+    navigate({ noteId: id, isNew: false }, { replace: true });
+  }, [navigate]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'n') {
         event.preventDefault();
-        void handleNewNote();
+        handleNewNote();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -136,110 +66,37 @@ export function useNoteNavigation({
   }, [handleNewNote]);
 
   const handleSelectView = useCallback(
-    async (view: NotesView) => {
-      if (view === 'drafts' && !isAuthenticated) {
-        openAuthModal('login');
-        return;
-      }
-      if (!(await saveDraftBeforeLeaving())) return;
-      setSelectedNoteId(null);
-      setActiveView(view);
-      setActiveTag(null);
-      setIsNewNoteMode(false);
-      const targetPath = view === 'all' ? '/notes' : `/${view}`;
-      router.push(targetPath);
-    },
-    [
-      isAuthenticated,
-      openAuthModal,
-      router,
-      saveDraftBeforeLeaving,
-      setActiveTag,
-      setActiveView,
-      setIsNewNoteMode,
-      setSelectedNoteId,
-    ]
+    (view: NotesView) => navigate({ view, noteId: null, isNew: false, tag: null, search: '' }),
+    [navigate],
   );
-
   const handleSelectTag = useCallback(
-    async (tag: string | null) => {
-      if (!(await saveDraftBeforeLeaving())) return;
-      setSelectedNoteId(null);
-      setActiveTag(tag);
-      setIsNewNoteMode(false);
-      const viewPrefix = activeView === 'all' ? '/notes' : `/${activeView}`;
-      const query = tag ? `?tag=${encodeURIComponent(tag)}` : '';
-      router.push(`${viewPrefix}${query}`);
-    },
-    [activeView, router, saveDraftBeforeLeaving, setActiveTag, setIsNewNoteMode, setSelectedNoteId]
+    (tag: string | null) => navigate({ tag, noteId: null, isNew: false }),
+    [navigate],
   );
-
   const handleSearchChange = useCallback(
-    async (query: string) => {
-      if (!(await saveDraftBeforeLeaving())) return;
-      setSelectedNoteId(null);
-      setSearchQuery(query);
-      const viewPrefix = activeView === 'all' ? '/notes' : `/${activeView}`;
-      const params = new URLSearchParams();
-      if (activeTag) params.set('tag', activeTag);
-      if (query.trim()) params.set('search', query.trim());
-      const queryString = params.toString() ? `?${params.toString()}` : '';
-      router.replace(`${viewPrefix}${queryString}`);
-    },
-    [activeTag, activeView, router, saveDraftBeforeLeaving, setSearchQuery, setSelectedNoteId]
+    (search: string) => navigate({ search }, { replace: true }),
+    [navigate],
   );
-
-  const handleSelectNote = useCallback(
-    async (id: string) => {
-      if (id === selectedNoteId && !isNewNoteMode) return;
-      if (!(await saveDraftBeforeLeaving())) return;
-      setSelectedNoteId(id);
-      setIsNewNoteMode(false);
-      const viewPrefix = activeView === 'all' ? '/notes' : `/${activeView}`;
-      const query = activeTag ? `?tag=${encodeURIComponent(activeTag)}` : '';
-      router.push(`${viewPrefix}/${id}${query}`);
-    },
-    [
-      activeTag,
-      activeView,
-      isNewNoteMode,
-      router,
-      saveDraftBeforeLeaving,
-      selectedNoteId,
-      setIsNewNoteMode,
-      setSelectedNoteId,
-    ]
+  const handleSelectNote = useCallback((id: string) => {
+    if (id !== locationRef.current.noteId) navigate({ noteId: id, isNew: false });
+  }, [navigate]);
+  const handleCloseNote = useCallback(() => navigate({ noteId: null, isNew: false }), [navigate]);
+  const resetWorkspace = useCallback(
+    () => navigate({ view: 'all', noteId: null, isNew: false, tag: null, search: '' }, { replace: true }),
+    [navigate],
   );
-
-  const handleBackMobile = useCallback(async () => {
-    if (!(await saveDraftBeforeLeaving())) return;
-    setSelectedNoteId(null);
-    setIsNewNoteMode(false);
-    const viewPrefix = activeView === 'all' ? '/notes' : `/${activeView}`;
-    router.push(viewPrefix);
-  }, [activeView, router, saveDraftBeforeLeaving, setIsNewNoteMode, setSelectedNoteId]);
-
-  const resetWorkspaceNavigation = useCallback(() => {
-    setActiveView('all');
-    setActiveTag(null);
-    setSearchQuery('');
-    setSelectedNoteId(null);
-    setIsNewNoteMode(false);
-    router.push('/notes');
-  }, [router, setActiveTag, setActiveView, setIsNewNoteMode, setSearchQuery, setSelectedNoteId]);
 
   return {
-    activeView,
-    activeTag,
-    searchQuery,
-    selectedNoteId,
-    isNewNoteMode,
+    ...location,
+    editorKey,
+    navigate,
     handleNewNote,
+    handleNoteCreated,
     handleSelectView,
     handleSelectTag,
     handleSearchChange,
     handleSelectNote,
-    handleBackMobile,
-    resetWorkspaceNavigation,
+    handleCloseNote,
+    resetWorkspace,
   };
 }

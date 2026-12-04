@@ -38,7 +38,7 @@ export const MarkdownPreview = memo(function MarkdownPreview({
 
   return (
     <div
-      className={`w-full min-h-90 p-6 bg-(--bg-surface) border border-(--border-color) rounded-2xl text-sm leading-relaxed text-(--text-main) space-y-4 overflow-x-auto ${className}`}
+      className={`w-full min-h-90 text-[1.0625rem] leading-[1.7] text-(--text-main) space-y-4 overflow-x-auto ${className}`}
       style={{ fontFamily: 'var(--font-family-active)' }}
     >
       <ReactMarkdown
@@ -66,16 +66,16 @@ export const MarkdownPreview = memo(function MarkdownPreview({
             </h4>
           ),
           p: ({ children }) => (
-            <p className="leading-relaxed whitespace-pre-wrap">{children}</p>
+            <p className="whitespace-pre-wrap">{children}</p>
           ),
           ul: ({ children }) => (
-            <ul className="list-disc list-inside space-y-1.5 pl-2">{children}</ul>
+            <ul className="list-disc space-y-1.5 pl-5">{children}</ul>
           ),
           ol: ({ children }) => (
-            <ol className="list-decimal list-inside space-y-1.5 pl-2">{children}</ol>
+            <ol className="list-decimal space-y-1.5 pl-5">{children}</ol>
           ),
           li: ({ children, className }) => (
-            <li className={`leading-relaxed ${className || ''}`}>{children}</li>
+            <li className={`has-[>input]:-ml-5 has-[>input]:list-none has-[>p>input]:-ml-5 has-[>p>input]:list-none [&_input]:mr-2 ${className || ''}`}>{children}</li>
           ),
           blockquote: ({ children }) => (
             <blockquote className="border-l-4 border-(--primary) pl-4 italic text-(--text-muted) my-3 bg-(--primary)/5 py-1 rounded-r-lg">
@@ -84,7 +84,7 @@ export const MarkdownPreview = memo(function MarkdownPreview({
           ),
           table: ({ children }) => (
             <div className="overflow-x-auto my-4 border border-(--border-color) rounded-xl">
-              <table className="w-full text-left text-xs border-collapse">
+              <table className="w-full text-left text-base border-collapse">
                 {children}
               </table>
             </div>
@@ -100,27 +100,16 @@ export const MarkdownPreview = memo(function MarkdownPreview({
           tr: ({ children }) => <tr className="hover:bg-(--primary)/5 transition-colors">{children}</tr>,
           th: ({ children }) => <th className="p-3 font-bold">{children}</th>,
           td: ({ children }) => <td className="p-3">{children}</td>,
-          code: ({ inline, className, children, ...props }: any) => {
-            if (inline) {
-              return (
-                <code
-                  className="px-1.5 py-0.5 rounded-md bg-(--primary)/10 text-(--primary) font-mono text-xs border border-(--primary)/20"
-                  {...props}
-                >
-                  {children}
-                </code>
-              );
-            }
-            return (
-              <div className="my-4 rounded-xl overflow-hidden border border-(--border-color) bg-black/40">
-                <pre className="p-4 overflow-x-auto font-mono text-xs leading-normal">
-                  <code className={className} {...props}>
-                    {children}
-                  </code>
-                </pre>
-              </div>
-            );
-          },
+          pre: ({ children }) => (
+            <pre className="my-4 overflow-x-auto rounded-xl border border-(--border-color) bg-(--bg-surface) p-4 font-mono text-sm [&>code]:border-0 [&>code]:bg-transparent [&>code]:p-0 [&>code]:text-(--text-main)">
+              {children}
+            </pre>
+          ),
+          code: ({ children }) => (
+            <code className="rounded-md border border-(--primary)/20 bg-(--primary)/10 px-1.5 py-0.5 font-mono text-[0.875em] text-(--primary)">
+              {children}
+            </code>
+          ),
           hr: () => <hr className="my-6 border-(--border-color)" />,
           a: ({ href, children }) => (
             <a

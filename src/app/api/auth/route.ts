@@ -10,7 +10,7 @@ import {
   setAuthCookie,
   createAuthSession,
   setAuthCookies,
-  rotateRefreshToken,
+  refreshSession,
   revokeCurrentAuthSession,
   getCurrentUser,
   getCurrentSessionId,
@@ -228,14 +228,21 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: 'Missing refresh token' }, { status: 401 });
       }
 
-      const rotated = await rotateRefreshToken(token);
-      if (!rotated) {
+      const result = await refreshSession(token);
+      if (result.kind === 'concurrent') {
+        return NextResponse.json(
+          { error: 'Session was just refreshed by another request' },
+          { status: 409 }
+        );
+      }
+      if (result.kind !== 'success') {
         return NextResponse.json(
           { error: 'Invalid, expired, or reused refresh token' },
           { status: 401 }
         );
       }
 
+      const rotated = result.value;
       await setAuthCookies(rotated.accessToken, rotated.refreshToken);
 
       return NextResponse.json({

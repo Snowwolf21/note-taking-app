@@ -7,5 +7,5 @@ export const metadata: Metadata = {
 };
 
 export default function ArchivedPage() {
-  return <WorkspaceApp initialView="archived" />;
+  return <WorkspaceApp />;
 }

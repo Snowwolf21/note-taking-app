@@ -6,10 +6,9 @@ import {
   EditorEmptyState,
   DraftRecoveryBanner,
   SocialFeedbackBanner,
-  EditorActionFooter,
+  SaveStatus,
 } from './index';
 import type { LocalDraftBackup } from '@/lib/draft-storage';
-import type { NoteItem } from '../NoteList';
 
 describe('Editor Subcomponents', () => {
   let rootContainer: HTMLDivElement;
@@ -31,28 +30,11 @@ describe('Editor Subcomponents', () => {
   });
 
   describe('EditorEmptyState', () => {
-    it('renders empty selection message and create button', () => {
-      act(() => {
-        root.render(<EditorEmptyState isGuest={false} />);
-      });
-
-      expect(rootContainer.textContent).toContain('Select a note to view');
-      expect(rootContainer.textContent).toContain('Create New Note');
-    });
-
-    it('invokes onOpenAuth when guest clicks create note', () => {
-      const handleOpenAuth = vi.fn();
-      act(() => {
-        root.render(<EditorEmptyState isGuest={true} onOpenAuth={handleOpenAuth} />);
-      });
-
-      expect(rootContainer.textContent).toContain('Sign In to Create Note');
-      const btn = rootContainer.querySelector('button') as HTMLButtonElement;
-      act(() => {
-        btn.click();
-      });
-
-      expect(handleOpenAuth).toHaveBeenCalledTimes(1);
+    it('creates a note without asking anyone to sign in', () => {
+      const onNewNote = vi.fn();
+      act(() => root.render(<EditorEmptyState onNewNote={onNewNote} />));
+      act(() => rootContainer.querySelector('button')!.click());
+      expect(onNewNote).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -145,69 +127,13 @@ describe('Editor Subcomponents', () => {
     });
   });
 
-  describe('EditorActionFooter', () => {
-    const mockNote: NoteItem = {
-      id: 'note-1',
-      title: 'Existing Note',
-      content: 'Some content',
-      tags: [],
-      isArchived: false,
-      isDraft: false,
-      createdAt: '2026-10-10T00:00:00.000Z',
-      updatedAt: '2026-10-10T00:00:00.000Z',
-    };
-
-    it('disables save button when note is not dirty', () => {
-      act(() => {
-        root.render(
-          <EditorActionFooter
-            note={mockNote}
-            isNewNoteMode={false}
-            isDirty={false}
-            saving={false}
-            onSaveDraft={vi.fn()}
-            onSaveNote={vi.fn()}
-          />
-        );
-      });
-
-      const saveBtn = rootContainer.querySelector('button[aria-label="No changes"]') as HTMLButtonElement;
-      expect(saveBtn).not.toBeNull();
-      expect(saveBtn.disabled).toBe(true);
-    });
-
-    it('enables save and draft buttons when note is dirty and triggers callbacks', () => {
-      const handleSaveDraft = vi.fn();
-      const handleSaveNote = vi.fn();
-
-      act(() => {
-        root.render(
-          <EditorActionFooter
-            note={mockNote}
-            isNewNoteMode={false}
-            isDirty={true}
-            saving={false}
-            onSaveDraft={handleSaveDraft}
-            onSaveNote={handleSaveNote}
-          />
-        );
-      });
-
-      const draftBtn = rootContainer.querySelector('button[aria-label="Save as Draft"]') as HTMLButtonElement;
-      const saveBtn = rootContainer.querySelector('button[aria-label="Save Note"]') as HTMLButtonElement;
-
-      expect(draftBtn.disabled).toBe(false);
-      expect(saveBtn.disabled).toBe(false);
-
-      act(() => {
-        draftBtn.click();
-      });
-      expect(handleSaveDraft).toHaveBeenCalledTimes(1);
-
-      act(() => {
-        saveBtn.click();
-      });
-      expect(handleSaveNote).toHaveBeenCalledTimes(1);
+  describe('SaveStatus', () => {
+    it('explains a failed save and offers a retry', () => {
+      const onRetry = vi.fn();
+      act(() => root.render(<SaveStatus status="error" error="Server unavailable" onRetry={onRetry} />));
+      expect(rootContainer.textContent).toContain('Not saved: Server unavailable');
+      act(() => rootContainer.querySelector('button')!.click());
+      expect(onRetry).toHaveBeenCalledTimes(1);
     });
   });
 });

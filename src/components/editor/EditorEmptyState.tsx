@@ -1,45 +1,20 @@
 'use client';
 
-import React from 'react';
-import { Calendar, Plus } from 'lucide-react';
+import { FileText, Plus } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
 
-export interface EditorEmptyStateProps {
-  isGuest?: boolean;
-  onOpenAuth?: () => void;
-}
-
-export function EditorEmptyState({ isGuest = false, onOpenAuth }: EditorEmptyStateProps) {
-  const handleCreateClick = () => {
-    if (isGuest) {
-      onOpenAuth?.();
-      return;
-    }
-    // Trigger new note via focus
-    const newBtn = document.querySelector('button[title*="Cmd+N"]') as HTMLButtonElement;
-    newBtn?.click();
-  };
-
+export function EditorEmptyState({ onNewNote }: { onNewNote: () => void }) {
   return (
     <div
       className="hidden md:flex flex-1 flex-col items-center justify-center p-8 text-center bg-(--bg-main) space-y-4"
       aria-label="No Note Selected"
     >
-      <div className="p-4 bg-(--bg-surface) border border-(--border-color) rounded-2xl shadow-sm text-(--primary)">
-        <Calendar className="w-10 h-10" />
-      </div>
+      <FileText className="w-10 h-10 text-(--text-muted)" aria-hidden="true" />
       <div className="space-y-1 max-w-sm">
-        <h2 className="text-xl font-bold text-(--text-main)">Select a note to view</h2>
-        <p className="text-xs text-(--text-muted) leading-relaxed">
-          Choose a note from the list on the left or create a new note to start capturing your ideas.
-        </p>
+        <h2 className="text-xl font-bold text-(--text-main)">Nothing open</h2>
+        <p className="text-sm text-(--text-muted) leading-relaxed">Pick a note from the list, or start a new one.</p>
       </div>
-      <button
-        onClick={handleCreateClick}
-        className="px-4 py-2 bg-(--primary) text-(--primary-contrast) text-xs font-bold rounded-xl btn-interactive focus-ring shadow-sm flex items-center space-x-2"
-      >
-        <Plus className="w-4 h-4" />
-        <span>{isGuest ? 'Sign In to Create Note' : 'Create New Note'}</span>
-      </button>
+      <Button data-opens-editor onClick={onNewNote} leftIcon={<Plus className="h-4 w-4" aria-hidden="true" />}>New note</Button>
     </div>
   );
 }

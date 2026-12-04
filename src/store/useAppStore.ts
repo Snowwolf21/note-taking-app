@@ -4,8 +4,6 @@ import { create } from 'zustand';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
-export type NotesView = 'all' | 'archived' | 'drafts';
-
 export interface AuthUser {
   id: string;
   email: string;
@@ -18,11 +16,6 @@ type AuthModalView = 'login' | 'register' | 'changePassword';
 
 interface AppState {
   // ── Navigation ────────────────────────────────────────────────────────────
-  activeView: NotesView;
-  activeTag: string | null;
-  searchQuery: string;
-  selectedNoteId: string | null;
-  isNewNoteMode: boolean;
   mobileSidebarOpen: boolean;
 
   // ── Themes ────────────────────────────────────────────────────────────────
@@ -31,6 +24,8 @@ interface AppState {
 
   // ── Auth ──────────────────────────────────────────────────────────────────
   user: AuthUser | null;
+  /** False until the first session check finishes, so nothing loads or saves as the wrong owner. */
+  authReady: boolean;
 
   // ── Modals ────────────────────────────────────────────────────────────────
   isSettingsOpen: boolean;
@@ -40,11 +35,6 @@ interface AppState {
   isZenMode: boolean;
 
   // ── Actions ───────────────────────────────────────────────────────────────
-  setActiveView: (view: NotesView) => void;
-  setActiveTag: (tag: string | null) => void;
-  setSearchQuery: (q: string) => void;
-  setSelectedNoteId: (id: string | null) => void;
-  setIsNewNoteMode: (v: boolean) => void;
   setMobileSidebarOpen: (v: boolean) => void;
   toggleZenMode: () => void;
   setZenMode: (v: boolean) => void;
@@ -53,6 +43,7 @@ interface AppState {
   setFontTheme: (font: string) => void;
 
   setUser: (user: AuthUser | null) => void;
+  setAuthReady: () => void;
 
   openSettings: () => void;
   closeSettings: () => void;
@@ -67,11 +58,6 @@ interface AppState {
 
 export const useAppStore = create<AppState>((set) => ({
   // ── Navigation defaults ───────────────────────────────────────────────────
-  activeView: 'all',
-  activeTag: null,
-  searchQuery: '',
-  selectedNoteId: null,
-  isNewNoteMode: false,
   mobileSidebarOpen: false,
 
   // ── Theme defaults (overridden from localStorage on mount in page.tsx) ────
@@ -80,6 +66,7 @@ export const useAppStore = create<AppState>((set) => ({
 
   // ── Auth ──────────────────────────────────────────────────────────────────
   user: null,
+  authReady: false,
 
   // ── Modal defaults ────────────────────────────────────────────────────────
   isSettingsOpen: false,
@@ -89,11 +76,6 @@ export const useAppStore = create<AppState>((set) => ({
   isZenMode: false,
 
   // ── Actions ───────────────────────────────────────────────────────────────
-  setActiveView: (view) => set({ activeView: view }),
-  setActiveTag: (tag) => set({ activeTag: tag }),
-  setSearchQuery: (q) => set({ searchQuery: q }),
-  setSelectedNoteId: (id) => set({ selectedNoteId: id }),
-  setIsNewNoteMode: (v) => set({ isNewNoteMode: v }),
   setMobileSidebarOpen: (v) => set({ mobileSidebarOpen: v }),
   toggleZenMode: () => set((state) => ({ isZenMode: !state.isZenMode })),
   setZenMode: (v) => set({ isZenMode: v }),
@@ -119,6 +101,7 @@ export const useAppStore = create<AppState>((set) => ({
   },
 
   setUser: (user) => set({ user }),
+  setAuthReady: () => set({ authReady: true }),
 
   openSettings: () => set({ isSettingsOpen: true }),
   closeSettings: () => set({ isSettingsOpen: false }),

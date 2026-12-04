@@ -7,5 +7,5 @@ export const metadata: Metadata = {
 };
 
 export default function NotesPage() {
-  return <WorkspaceApp initialView="all" />;
+  return <WorkspaceApp />;
 }

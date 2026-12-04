@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { refreshNoteLists } from '@/hooks/useNotes';
 import { useAppStore } from '@/store/useAppStore';
 import { migrateGuestNotesToAccount } from '@/lib/guest-notes';
 import { toast } from '@/store/useToastStore';
@@ -15,6 +17,8 @@ const OAUTH_ERROR_MESSAGES: Record<string, string> = {
 
 export function useAuthLifecycle(onOAuthWorkspaceEntry: () => void) {
   const setUser = useAppStore((state) => state.setUser);
+  const setAuthReady = useAppStore((state) => state.setAuthReady);
+  const queryClient = useQueryClient();
   const setColorTheme = useAppStore((state) => state.setColorTheme);
   const setFontTheme = useAppStore((state) => state.setFontTheme);
   const openSettings = useAppStore((state) => state.openSettings);
@@ -46,6 +50,7 @@ export function useAuthLifecycle(onOAuthWorkspaceEntry: () => void) {
 
           void migrateGuestNotesToAccount().then((migrated) => {
             if (migrated > 0) {
+              void refreshNoteLists(queryClient);
               toast.success(`Imported ${migrated} offline note${migrated > 1 ? 's' : ''} to your account!`);
             }
           });
@@ -56,9 +61,11 @@ export function useAuthLifecycle(onOAuthWorkspaceEntry: () => void) {
       } catch (error) {
         console.error('Could not restore the current session:', error);
         setUser(null);
+      } finally {
+        setAuthReady();
       }
     })();
-  }, [setColorTheme, setFontTheme, setUser]);
+  }, [queryClient, setAuthReady, setColorTheme, setFontTheme, setUser]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);

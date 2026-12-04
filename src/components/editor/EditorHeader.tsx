@@ -2,10 +2,9 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import {
-  
+  ArrowLeft,
   Eye,
   Edit3,
-  Lock,
   Share2,
   Download,
   FileText,
@@ -15,25 +14,21 @@ import {
   Minimize2,
 } from 'lucide-react';
 
-import type { NoteItem } from '../NoteList';
-
 import {
   SocialPublishPopover,
   type SocialDestination,
 } from './SocialPublishPopover';
-import { calculateReadingMetrics, downloadNoteFile } from '@/lib/markdown-tools';
+import { Button } from '@/components/ui/Button';
+import { downloadNoteFile } from '@/lib/markdown-tools';
 import { toast } from '@/store/useToastStore';
 import { useAppStore } from '@/store/useAppStore';
 
 interface EditorHeaderProps {
-  note: NoteItem | null;
   mode: 'edit' | 'preview';
   onSetMode: (mode: 'edit' | 'preview') => void;
-  isGuest: boolean;
-  onOpenAuth?: () => void;
-  isNewNoteMode: boolean;
-  isDirty: boolean;
-  saving: boolean;
+  onBack: () => void;
+  canPublish: boolean;
+  onRequestPublish: () => void;
   title: string;
   content: string;
   // Social publishing props
@@ -44,7 +39,6 @@ interface EditorHeaderProps {
   publishingToSocial: boolean;
   socialTriggerRef: React.RefObject<HTMLButtonElement | null>;
   socialPickerRef: React.RefObject<HTMLDivElement | null>;
-  onToggleSocialPicker: () => void;
   onToggleDestination: (id: string) => void;
   onToggleAllDestinations: () => void;
   allEligibleSelected: boolean;
@@ -52,14 +46,11 @@ interface EditorHeaderProps {
 }
 
 export function EditorHeader({
-  note,
   mode,
   onSetMode,
-  isGuest,
-  onOpenAuth,
-  isNewNoteMode,
-  isDirty,
-  saving,
+  onBack,
+  canPublish,
+  onRequestPublish,
   title,
   content,
   socialDestinations,
@@ -69,7 +60,6 @@ export function EditorHeader({
   publishingToSocial,
   socialTriggerRef,
   socialPickerRef,
-  onToggleSocialPicker,
   onToggleDestination,
   onToggleAllDestinations,
   allEligibleSelected,
@@ -77,7 +67,6 @@ export function EditorHeader({
 }: EditorHeaderProps) {
   const [exportOpen, setExportOpen] = useState(false);
   const exportRef = useRef<HTMLDivElement>(null);
-  const metrics = calculateReadingMetrics(content);
 
   const isZenMode = useAppStore((state) => state.isZenMode);
   const toggleZenMode = useAppStore((state) => state.toggleZenMode);
@@ -87,12 +76,10 @@ export function EditorHeader({
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         toggleZenMode();
-        toast.info(isZenMode ? 'Exited Zen Mode' : 'Entered Zen Mode');
       } else if (e.key === 'Escape' && isZenMode) {
         if (!exportOpen && !socialPickerOpen) {
           e.preventDefault();
           toggleZenMode();
-          toast.info('Exited Zen Mode');
         }
       }
     };
@@ -122,144 +109,111 @@ export function EditorHeader({
   };
 
   return (
-    <div className="px-3 py-2.5 bg-(--bg-surface) border-b border-(--border-color) flex items-center justify-between gap-2 shrink-0">
-      {/* Left: Mode Switcher */}
-      <div className="flex items-center space-x-2">
-        <div className="flex items-center p-1 bg-(--bg-card) border border-(--border-color) rounded-xl">
-          <button
-            onClick={() => {
-              if (isGuest) {
-                onOpenAuth?.();
-                return;
-              }
-              onSetMode('edit');
-            }}
-            className={`px-2.5 py-1 text-xs font-semibold rounded-lg flex items-center space-x-1 btn-interactive focus-ring ${
-              mode === 'edit'
-                ? 'bg-(--primary) text-(--primary-contrast) shadow-xs'
-                : 'text-(--text-muted) hover:text-(--text-main)'
-            }`}
-            aria-label={isGuest ? 'Sign in to edit notes' : 'Edit note'}
-            title={isGuest ? 'Sign in to edit notes' : 'Switch to edit mode'}
-          >
-            {isGuest ? <Lock className="w-3.5 h-3.5" /> : <Edit3 className="w-3.5 h-3.5" />}
-            <span className="text-[10px] sm:text-xs">{isGuest ? 'Sign In' : 'Edit'}</span>
-          </button>
-          <button
-            onClick={() => onSetMode('preview')}
-            aria-label="Preview note"
-            aria-pressed={mode === 'preview'}
-            title="Switch to preview mode"
-            className={`px-2.5 py-1 text-xs font-semibold rounded-lg flex items-center space-x-1 btn-interactive focus-ring ${
-              mode === 'preview'
-                ? 'bg-(--primary) text-(--primary-contrast) shadow-xs'
-                : 'text-(--text-muted) hover:text-(--text-main)'
-            }`}
-          >
-            <Eye className="w-3.5 h-3.5" />
-            <span className="text-[10px] sm:text-xs">Preview</span>
-          </button>
+    <div className="px-2 py-1.5 md:px-3 md:py-2.5 border-b border-(--border-color) flex items-center justify-between gap-2 shrink-0">
+      <div className="flex items-center gap-1">
+        <Button variant="ghost" size="icon-sm" onClick={onBack} aria-label="Back to note list" className="md:hidden">
+          <ArrowLeft className="w-5 h-5" />
+        </Button>
+        <div className="flex items-center rounded-xl border border-(--border-color)">
+          {([['edit', 'Edit', Edit3], ['preview', 'Preview', Eye]] as const).map(([value, label, Icon]) => (
+            <Button variant="ghost" size="sm"
+              key={value}
+              onClick={() => onSetMode(value)}
+              aria-label={`${label} note`}
+              aria-pressed={mode === value}
+              className={mode === value ? 'min-w-11 md:min-w-8 bg-(--primary)/15 text-(--primary)' : 'min-w-11 md:min-w-8'}
+            >
+              <Icon className="w-4 h-4" />
+              <span className="hidden sm:inline">{label}</span>
+            </Button>
+          ))}
         </div>
       </div>
 
-
-      {/* Right: Actions */}
-      <div className="flex items-center gap-2">
-        {/* Zen Mode Toggle */}
-        <button
-          type="button"
-          onClick={() => {
-            toggleZenMode();
-            toast.info(isZenMode ? 'Exited Zen Mode' : 'Entered Zen Mode (distraction-free)');
-          }}
-          className={`flex p-1.5 sm:px-2.5 sm:py-1.5 text-xs font-bold rounded-xl btn-interactive focus-ring border transition-colors items-center space-x-1 ${
-            isZenMode
-              ? 'bg-(--primary)/15 text-(--primary) border-(--primary)/40'
-              : 'border-(--border-color) bg-(--bg-card) text-(--text-muted) hover:text-(--text-main) hover:border-(--primary)'
-          }`}
-          aria-label={isZenMode ? 'Exit Zen Mode (Esc)' : 'Enter Zen Mode (Cmd+Shift+F)'}
+      <div className="flex items-center gap-1">
+        {/* A phone already shows nothing but the note. */}
+        <Button variant="ghost" size="sm"
+          onClick={toggleZenMode}
+          aria-label={isZenMode ? 'Exit Zen Mode' : 'Enter Zen Mode'}
           aria-pressed={isZenMode}
-          title={isZenMode ? 'Exit Zen Mode (Esc or Cmd+Shift+F)' : 'Distraction-free Zen Mode (Cmd+Shift+F)'}
+          title="Zen Mode (Cmd+Shift+F)"
+          className={isZenMode ? 'hidden md:inline-flex text-(--primary)' : 'hidden md:inline-flex'}
         >
-          {isZenMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-          <span className="hidden sm:inline">{isZenMode ? 'Exit Zen' : 'Zen'}</span>
-        </button>
+          {isZenMode ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+        </Button>
 
         {/* Note Export Dropdown */}
         <div className="relative" ref={exportRef}>
-          <button
-            type="button"
+          <Button variant="ghost" size="sm"
             onClick={() => setExportOpen((open) => !open)}
             disabled={!content.trim()}
-            className="flex p-1.5 sm:px-2.5 sm:py-1.5 text-xs font-bold rounded-xl btn-interactive focus-ring border border-(--border-color) bg-(--bg-card) text-(--text-main) hover:border-(--primary) items-center space-x-1 disabled:opacity-50"
+            className="min-w-11 md:min-w-8"
+            aria-label="Export note"
             aria-expanded={exportOpen}
             aria-haspopup="menu"
             title="Export or download note"
           >
-            <Download className="w-3.5 h-3.5" />
+            <Download className="w-4 h-4" />
             <span className="hidden sm:inline">Export</span>
-            <ChevronDown className="w-3 h-3 text-(--text-muted)" />
-          </button>
+            <ChevronDown className="hidden sm:block w-3 h-3" />
+          </Button>
 
           {exportOpen && (
             <div
               role="menu"
               className="absolute right-0 top-full mt-1.5 w-48 bg-(--bg-card) border border-(--border-color) rounded-xl shadow-xl z-50 p-1.5 space-y-0.5 animate-in fade-in zoom-in-95 text-xs"
             >
-              <button
-                type="button"
+              <Button variant="ghost" size="sm" fullWidth
                 role="menuitem"
                 onClick={() => {
                   setExportOpen(false);
                   downloadNoteFile(title, content, 'markdown');
                   toast.success('Downloaded as Markdown (.md)');
                 }}
-                className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-(--bg-surface-hover) text-(--text-main) flex items-center space-x-2 transition-colors cursor-pointer"
+                className="justify-start text-(--text-main)"
               >
                 <FileText className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
                 <span>Markdown (.md)</span>
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button variant="ghost" size="sm" fullWidth
                 role="menuitem"
                 onClick={() => {
                   setExportOpen(false);
                   downloadNoteFile(title, content, 'text');
                   toast.success('Downloaded as Plain Text (.txt)');
                 }}
-                className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-(--bg-surface-hover) text-(--text-main) flex items-center space-x-2 transition-colors cursor-pointer"
+                className="justify-start text-(--text-main)"
               >
                 <FileText className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 <span>Plain Text (.txt)</span>
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button variant="ghost" size="sm" fullWidth
                 role="menuitem"
                 onClick={handleCopyText}
-                className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-(--bg-surface-hover) text-(--text-main) flex items-center space-x-2 transition-colors border-t border-(--border-color)/50 mt-1 pt-1 cursor-pointer"
+                className="justify-start text-(--text-main)"
               >
-                <Copy className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <Copy className="w-3.5 h-3.5 text-(--success-text) shrink-0" />
                 <span>Copy to Clipboard</span>
-              </button>
+              </Button>
             </div>
           )}
         </div>
 
         {/* Social Publishing Popover Trigger */}
         <div className="relative">
-          <button
+          <Button variant="primary" size="sm"
             ref={socialTriggerRef}
-            type="button"
-            onClick={onToggleSocialPicker}
-            disabled={!note || isNewNoteMode || saving || publishingToSocial}
-            className="flex p-1.5 sm:px-3 sm:py-1.5 text-xs font-bold rounded-xl btn-interactive focus-ring border border-(--border-color) bg-(--bg-card) text-(--text-main) hover:border-(--primary) items-center space-x-1.5 disabled:opacity-50"
+            onClick={onRequestPublish}
+            disabled={!canPublish || publishingToSocial}
+            className="min-w-11 md:min-w-8"
+            aria-label="Publish to social networks"
             aria-expanded={socialPickerOpen}
             aria-haspopup="dialog"
             aria-controls="social-destination-picker"
           >
             <Share2 className="w-4 h-4" />
-            <span>{publishingToSocial ? 'Publishing…' : 'Social publish'}</span>
-          </button>
+            <span className="hidden sm:inline">{publishingToSocial ? 'Publishing…' : 'Publish'}</span>
+          </Button>
 
           <SocialPublishPopover
             isOpen={socialPickerOpen}
@@ -270,7 +224,6 @@ export function EditorHeader({
             onToggleDestination={onToggleDestination}
             onToggleAllDestinations={onToggleAllDestinations}
             allEligibleSelected={allEligibleSelected}
-            isDirty={isDirty}
             title={title}
             content={content}
             publishingToSocial={publishingToSocial}
@@ -278,7 +231,6 @@ export function EditorHeader({
           />
         </div>
 
-       
       </div>
     </div>
   );

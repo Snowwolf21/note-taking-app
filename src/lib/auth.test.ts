@@ -32,22 +32,24 @@ const mockCookies = {
   }),
 };
 
-vi.mock('@/lib/db', () => ({
-  db: {
+vi.mock('@/lib/db', () => {
+  const db = {
     authSession: {
       create: vi.fn().mockResolvedValue({ id: 'test-session-id' }),
       delete: vi.fn().mockResolvedValue({}),
       deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
       findUnique: vi.fn(),
       update: vi.fn().mockResolvedValue({}),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     usedRefreshToken: {
       create: vi.fn().mockResolvedValue({}),
       deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
       findUnique: vi.fn(),
     },
-  },
-}));
+  };
+  return { db: { ...db, $transaction: vi.fn((run: (tx: typeof db) => unknown) => run(db)) } };
+});
 
 vi.mock('next/headers', () => ({
   cookies: vi.fn().mockImplementation(() => Promise.resolve(mockCookies)),
@@ -269,8 +271,8 @@ describe('Auth Utilities & Security Audit Remediations', () => {
       });
 
       // Verified session updated with new hash
-      expect(db.authSession.update).toHaveBeenCalledWith({
-        where: { id: sessionId },
+      expect(db.authSession.updateMany).toHaveBeenCalledWith({
+        where: { id: sessionId, refreshTokenHash: tokenHash },
         data: expect.objectContaining({
           refreshTokenHash: expect.any(String),
         }),
@@ -291,7 +293,7 @@ describe('Auth Utilities & Security Audit Remediations', () => {
         familyId: 'compromised-family-999',
         userId: 'victim-user',
         expiresAt: new Date(Date.now() + 60000),
-        createdAt: new Date(),
+        createdAt: new Date(Date.now() - 60_000), // rotated well before this replay
       } as any);
 
       const result = await rotateRefreshToken(refreshToken);
@@ -302,9 +304,8 @@ describe('Auth Utilities & Security Audit Remediations', () => {
       expect(db.authSession.deleteMany).toHaveBeenCalledWith({
         where: { familyId: 'compromised-family-999' },
       });
-      expect(db.usedRefreshToken.deleteMany).toHaveBeenCalledWith({
-        where: { familyId: 'compromised-family-999' },
-      });
+      // Used-token records are kept until they expire so later reuse stays detectable.
+      expect(db.usedRefreshToken.deleteMany).not.toHaveBeenCalled();
     });
   });
 

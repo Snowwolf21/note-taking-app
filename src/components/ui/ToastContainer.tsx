@@ -14,7 +14,7 @@ export function ToastContainer() {
     <div
       aria-live="polite"
       aria-atomic="true"
-      className="fixed top-5 right-5 z-50 flex flex-col space-y-2.5 pointer-events-none max-w-sm w-full px-4 sm:px-0"
+      className="pointer-events-none fixed inset-x-4 top-5 z-50 flex flex-col gap-2.5 sm:left-auto sm:right-5 sm:w-96"
     >
       {toasts.map((toast) => (
         <ToastCard

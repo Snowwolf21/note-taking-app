@@ -1,213 +1,153 @@
 'use client';
 
-import React from 'react';
+import { useState } from 'react';
+import { useEditorState, type Editor } from '@tiptap/react';
 import {
-  Bold,
-  Italic,
-  Heading1,
-  Heading2,
-  List,
-  ListTodo,
-  Quote,
-  Code,
-  Link2,
-  Mic,
-  MicOff,
+  Bold, Check, Code, Heading1, Heading2, Italic, Link2, List, ListOrdered, ListTodo, Mic, MicOff, Quote, Unlink, X,
+  type LucideIcon,
 } from 'lucide-react';
-import {
-  applyMarkdownAction,
-  insertTextAtCursor,
-  type MarkdownAction,
-} from '@/lib/markdown-tools';
-import { htmlToMarkdown } from '@/lib/html-markdown';
+import { Button } from '@/components/ui/Button';
 import { useSpeechToText } from '@/hooks/useSpeechToText';
 
-interface MarkdownToolbarProps {
-  textareaRef?: React.RefObject<HTMLTextAreaElement | null>;
-  editorRef?: React.RefObject<HTMLDivElement | null>;
-  onContentChange: (newContent: string) => void;
-  disabled?: boolean;
-}
-
-interface ToolItem {
-  action: MarkdownAction;
-  icon: React.ReactNode;
+interface Tool {
   label: string;
   shortcut?: string;
+  icon: LucideIcon;
+  isActive: (editor: Editor) => boolean;
+  run: (editor: Editor) => void;
 }
 
-const TOOLS: ToolItem[] = [
-  { action: 'bold', icon: <Bold className="w-3.5 h-3.5" />, label: 'Bold', shortcut: '⌘B' },
-  { action: 'italic', icon: <Italic className="w-3.5 h-3.5" />, label: 'Italic', shortcut: '⌘I' },
-  { action: 'h1', icon: <Heading1 className="w-3.5 h-3.5" />, label: 'Heading 1' },
-  { action: 'h2', icon: <Heading2 className="w-3.5 h-3.5" />, label: 'Heading 2' },
-  { action: 'bullet', icon: <List className="w-3.5 h-3.5" />, label: 'Bullet List' },
-  { action: 'check', icon: <ListTodo className="w-3.5 h-3.5" />, label: 'Task List' },
-  { action: 'quote', icon: <Quote className="w-3.5 h-3.5" />, label: 'Quote' },
-  { action: 'code', icon: <Code className="w-3.5 h-3.5" />, label: 'Code' },
-  { action: 'link', icon: <Link2 className="w-3.5 h-3.5" />, label: 'Link', shortcut: '⌘K' },
+const TOOLS: Tool[] = [
+  { label: 'Bold', shortcut: '⌘B', icon: Bold, isActive: (e) => e.isActive('bold'), run: (e) => e.chain().focus().toggleBold().run() },
+  { label: 'Italic', shortcut: '⌘I', icon: Italic, isActive: (e) => e.isActive('italic'), run: (e) => e.chain().focus().toggleItalic().run() },
+  { label: 'Heading 1', icon: Heading1, isActive: (e) => e.isActive('heading', { level: 1 }), run: (e) => e.chain().focus().toggleHeading({ level: 1 }).run() },
+  { label: 'Heading 2', icon: Heading2, isActive: (e) => e.isActive('heading', { level: 2 }), run: (e) => e.chain().focus().toggleHeading({ level: 2 }).run() },
+  { label: 'Bullet list', icon: List, isActive: (e) => e.isActive('bulletList'), run: (e) => e.chain().focus().toggleBulletList().run() },
+  { label: 'Numbered list', icon: ListOrdered, isActive: (e) => e.isActive('orderedList'), run: (e) => e.chain().focus().toggleOrderedList().run() },
+  { label: 'Task list', icon: ListTodo, isActive: (e) => e.isActive('taskList'), run: (e) => e.chain().focus().toggleTaskList().run() },
+  { label: 'Quote', icon: Quote, isActive: (e) => e.isActive('blockquote'), run: (e) => e.chain().focus().toggleBlockquote().run() },
+  {
+    label: 'Code',
+    icon: Code,
+    isActive: (e) => e.isActive('code') || e.isActive('codeBlock'),
+    run: (e) => {
+      const { from, to } = e.state.selection;
+      const spansLines = e.state.doc.textBetween(from, to, '\n').includes('\n');
+      if (e.isActive('codeBlock') || spansLines) e.chain().focus().toggleCodeBlock().run();
+      else e.chain().focus().toggleCode().run();
+    },
+  },
 ];
 
-export function MarkdownToolbar({
-  textareaRef,
-  editorRef,
-  onContentChange,
-  disabled = false,
-}: MarkdownToolbarProps) {
-  const {
-    isListening,
-    interimTranscript,
-    isSupported,
-    toggleListening,
-  } = useSpeechToText({
+export function MarkdownToolbar({ editor }: { editor: Editor | null }) {
+  const [linkUrl, setLinkUrl] = useState<string | null>(null);
+  const active = useEditorState({
+    editor,
+    selector: ({ editor: current }) =>
+      current
+        ? { tools: TOOLS.map((tool) => tool.isActive(current)), link: current.isActive('link') }
+        : null,
+  });
+  const { isListening, interimTranscript, isSupported, toggleListening } = useSpeechToText({
     onTranscript: (text, isFinal) => {
-      if (!isFinal) return;
-      if (editorRef?.current) {
-        editorRef.current.focus();
-        document.execCommand('insertText', false, ` ${text}`);
-        onContentChange(htmlToMarkdown(editorRef.current.innerHTML));
-      } else if (textareaRef?.current) {
-        const updated = insertTextAtCursor(textareaRef.current, text);
-        onContentChange(updated);
-      }
+      if (isFinal) editor?.chain().focus().insertContent({ type: 'text', text: ` ${text}` }).run();
     },
   });
 
-  const handleAction = (action: MarkdownAction) => {
-    if (disabled) return;
-
-    // Rich Text (Word-Style) Formatting Mode
-    if (editorRef?.current) {
-      editorRef.current.focus();
-
-      switch (action) {
-        case 'bold':
-          document.execCommand('bold', false);
-          break;
-        case 'italic':
-          document.execCommand('italic', false);
-          break;
-        case 'h1':
-          document.execCommand('formatBlock', false, '<h1>');
-          break;
-        case 'h2':
-          document.execCommand('formatBlock', false, '<h2>');
-          break;
-        case 'bullet':
-          document.execCommand('insertUnorderedList', false);
-          break;
-        case 'check': {
-          const selection = window.getSelection();
-          const selectedText = selection ? selection.toString() : '';
-          const taskHtml = `<ul class="task-list"><li data-task="true"><input type="checkbox" /> <span>${selectedText || 'Task item'}</span></li></ul>`;
-          document.execCommand('insertHTML', false, taskHtml);
-          break;
-        }
-        case 'quote':
-          document.execCommand('formatBlock', false, '<blockquote>');
-          break;
-        case 'code': {
-          const selection = window.getSelection();
-          const selectedText = selection ? selection.toString() : '';
-          if (selectedText.includes('\n')) {
-            document.execCommand('insertHTML', false, `<pre><code>${selectedText || '// code'}</code></pre>`);
-          } else {
-            document.execCommand('insertHTML', false, `<code>${selectedText || 'code'}</code>`);
-          }
-          break;
-        }
-        case 'link': {
-          const url = prompt('Enter destination URL:', 'https://');
-          if (url) {
-            document.execCommand('createLink', false, url);
-          }
-          break;
-        }
-      }
-
-      onContentChange(htmlToMarkdown(editorRef.current.innerHTML));
-      return;
-    }
-
-    // Plain Textarea Fallback Mode
-    if (textareaRef?.current) {
-      const newContent = applyMarkdownAction(textareaRef.current, action);
-      onContentChange(newContent);
+  const applyLink = () => {
+    if (!editor) return;
+    const url = linkUrl?.trim();
+    setLinkUrl(null);
+    if (!url) return;
+    const href = /^[a-z][a-z\d+.-]*:/i.test(url) ? url : `https://${url}`;
+    if (editor.state.selection.empty && !editor.isActive('link')) {
+      editor.chain().focus().insertContent({ type: 'text', text: url, marks: [{ type: 'link', attrs: { href } }] }).run();
+    } else {
+      editor.chain().focus().extendMarkRange('link').setLink({ href }).run();
     }
   };
 
-  return (
-    <div
-      role="toolbar"
-      aria-label="Formatting tools"
-      className="flex items-center justify-between px-6 py-2 border-b border-(--border-color)/60 bg-(--bg-surface)/40 backdrop-blur-sm overflow-x-auto select-none"
-    >
-      <div className="flex items-center space-x-0.5">
-        {TOOLS.map((tool) => (
-          <button
-            key={tool.action}
-            type="button"
-            disabled={disabled}
-            onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => {
-              // Prevent losing selection on click
-              e.preventDefault();
-            }}
-            onClick={() => handleAction(tool.action)}
-            className="p-1.5 rounded-lg text-(--text-muted) hover:text-(--text-main) hover:bg-(--bg-surface-hover) transition-colors focus:outline-none focus:ring-1 focus:ring-(--primary) disabled:opacity-40 disabled:cursor-not-allowed"
-            title={tool.shortcut ? `${tool.label} (${tool.shortcut})` : tool.label}
-            aria-label={tool.label}
-          >
-            {tool.icon}
-          </button>
-        ))}
-
-        {/* Separator */}
-        <div className="h-4 w-px bg-(--border-color) mx-1.5" />
-
-        {/* Audio to Text / Dictation */}
-        <button
-          type="button"
-          disabled={disabled || !isSupported}
-          onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => {
-            e.preventDefault();
+  if (linkUrl !== null) {
+    return (
+      <form
+        className="flex items-center gap-1 border-b border-(--border-color) py-1"
+        onSubmit={(event) => { event.preventDefault(); applyLink(); }}
+      >
+        <input
+          autoFocus
+          type="text"
+          inputMode="url"
+          aria-label="Link address"
+          placeholder="https://example.com"
+          value={linkUrl}
+          onChange={(event) => setLinkUrl(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            event.stopPropagation();
+            setLinkUrl(null);
+            editor?.commands.focus();
           }}
-          onClick={toggleListening}
-          className={`flex items-center space-x-1.5 px-2 py-1 rounded-lg text-xs font-medium transition-all focus:outline-none focus:ring-1 focus:ring-(--primary) ${
-            isListening
-              ? 'bg-red-500/15 text-red-500 ring-1 ring-red-500/40 animate-pulse'
-              : 'text-(--text-muted) hover:text-(--text-main) hover:bg-(--bg-surface-hover)'
-          } disabled:opacity-40 disabled:cursor-not-allowed`}
-          title={
-            !isSupported
-              ? 'Audio to text not supported in this browser'
-              : isListening
-              ? 'Stop dictation'
-              : 'Dictate note (Audio to Text)'
-          }
-          aria-label={isListening ? 'Stop dictation' : 'Dictate note (Audio to Text)'}
-        >
-          {isListening ? (
-            <>
-              <MicOff className="w-4 h-4 text-red-500" />
-              <span className="text-[11px] font-semibold text-red-500">Listening…</span>
-            </>
-          ) : (
-            <>
-              <Mic className="w-4 h-4" />
-              <span className="text-[11px] hidden sm:inline">Dictate</span>
-            </>
-          )}
-        </button>
-      </div>
+          className="h-11 md:h-8 min-w-0 flex-1 rounded-lg bg-(--bg-surface) px-3 text-base md:text-sm text-(--text-main) focus-ring"
+        />
+        <Button type="submit" variant="ghost" size="icon-sm" aria-label="Apply link" className="text-(--primary)"><Check className="h-4 w-4" /></Button>
+        <Button variant="ghost" size="icon-sm" aria-label="Cancel link" onClick={() => setLinkUrl(null)}><X className="h-4 w-4" /></Button>
+      </form>
+    );
+  }
 
-      {/* Live Interim Speech Transcription Indicator */}
+  const tone = (isActive: boolean) => (isActive ? 'bg-(--primary)/15 text-(--primary)' : undefined);
+  // Keeps the text selection when a tool is clicked.
+  const keepSelection = (event: React.MouseEvent) => event.preventDefault();
+
+  return (
+    <div role="toolbar" aria-label="Formatting tools" className="flex select-none items-center gap-0.5 overflow-x-auto border-b border-(--border-color) py-1 max-md:pr-10 max-md:[mask-image:linear-gradient(to_right,black_calc(100%-3rem),transparent)]">
+      {TOOLS.map(({ label, shortcut, icon: Icon, run }, index) => (
+        <Button
+          key={label}
+          variant="ghost"
+          size="icon-sm"
+          disabled={!editor}
+          aria-label={label}
+          aria-pressed={active?.tools[index] ?? false}
+          title={shortcut ? `${label} (${shortcut})` : label}
+          onMouseDown={keepSelection}
+          onClick={() => editor && run(editor)}
+          className={`${tone(active?.tools[index] ?? false)}`}
+        >
+          <Icon className="h-4 w-4" />
+        </Button>
+      ))}
+      <Button
+        variant="ghost"
+          size="icon-sm"
+        disabled={!editor}
+        aria-label={active?.link ? 'Remove link' : 'Add link'}
+        title={active?.link ? 'Remove link' : 'Add link'}
+        onMouseDown={keepSelection}
+        onClick={() => (active?.link ? editor?.chain().focus().extendMarkRange('link').unsetLink().run() : setLinkUrl(''))}
+        className={`${tone(active?.link ?? false)}`}
+      >
+        {active?.link ? <Unlink className="h-4 w-4" /> : <Link2 className="h-4 w-4" />}
+      </Button>
+      {isSupported && (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          disabled={!editor}
+          aria-label={isListening ? 'Stop dictation' : 'Dictate'}
+          title={isListening ? 'Stop dictation' : 'Dictate'}
+          onMouseDown={keepSelection}
+          onClick={toggleListening}
+          className={`${isListening ? 'text-(--danger-text) bg-(--danger)/15' : tone(false)}`}
+        >
+          {isListening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+        </Button>
+      )}
       {isListening && (
-        <div className="hidden md:flex items-center space-x-1.5 text-[11px] text-(--text-muted) pl-3 animate-fade-in truncate max-w-64">
-          <span className="w-2 h-2 rounded-full bg-red-500 animate-ping inline-block shrink-0" />
-          <span className="truncate italic">
-            {interimTranscript ? `"${interimTranscript}"` : 'Speak now…'}
-          </span>
-        </div>
+        <span className="hidden max-w-64 truncate pl-2 text-xs italic text-(--text-muted) md:inline">
+          {interimTranscript || 'Speak now…'}
+        </span>
       )}
     </div>
   );
