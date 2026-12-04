@@ -21,6 +21,8 @@ describe('postAuth', () => {
     ['login', 'POST', '/api/auth/session'],
     ['register', 'POST', '/api/account'],
     ['change-password', 'PUT', '/api/account/password'],
+    ['send-verification', 'POST', '/api/account/email-verification'],
+    ['verify-email', 'POST', '/api/account/email-verification/confirm'],
     ['forgot-password', 'POST', '/api/account/password-reset'],
     ['reset-password', 'POST', '/api/account/password-reset/confirm'],
   ] as const)('sends %s to its own endpoint, with only the form fields', async (action, method, url) => {

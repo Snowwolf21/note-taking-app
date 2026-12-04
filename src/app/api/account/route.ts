@@ -3,17 +3,18 @@ import { z } from 'zod';
 import { db } from '@/lib/db';
 import { createAuthSession, hashPassword, setAuthCookies } from '@/lib/auth';
 import { apiRoute } from '@/lib/api-handler';
+import { newPasswordSchema } from '@/lib/password-policy';
 import { createErrorResponse } from '@/lib/api-response';
-import { claimGuestNotes, seedDemoNotes, toAuthUser } from '@/server/auth/account';
+import { claimGuestNotes, issueEmailVerificationCode, seedDemoNotes, toAuthUser } from '@/server/auth/account';
 
 const RegisterSchema = z.object({
   email: z.string().email('Invalid email format').max(254),
-  password: z.string().min(6, 'Password must be at least 6 characters').max(128),
+  password: newPasswordSchema,
   name: z.string().max(100).optional(),
 });
 
 /** Creates an account and signs it in. Guest notes move into it; without any, it starts with the demo notes. */
-export const POST = apiRoute({ name: 'register', readBody: true, rateLimitPerMinute: 10 }, async ({ body, requestId }) => {
+export const POST = apiRoute({ name: 'register', readBody: true, rateLimitPerMinute: 10 }, async ({ body, requestId, log }) => {
   const parsed = RegisterSchema.safeParse(body);
   if (!parsed.success) return createErrorResponse(parsed.error.issues[0].message, 400, requestId);
   const { password, name } = parsed.data;
@@ -30,5 +31,7 @@ export const POST = apiRoute({ name: 'register', readBody: true, rateLimitPerMin
 
   const { accessToken, refreshToken } = await createAuthSession({ userId: user.id, email: user.email });
   await setAuthCookies(accessToken, refreshToken);
+  // Best effort: the account works without it, and the code can be sent again from the account menu.
+  await issueEmailVerificationCode(user).catch((error) => log.error('Verification email failed', error));
   return NextResponse.json({ user: toAuthUser(user) });
 });

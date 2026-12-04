@@ -12,6 +12,7 @@ describe('Note Ownership Utilities', () => {
     email: 'user@example.com',
     fontTheme: 'sans',
     colorTheme: 'dark',
+    emailVerified: true,
   };
 
   describe('getNoteOwner', () => {

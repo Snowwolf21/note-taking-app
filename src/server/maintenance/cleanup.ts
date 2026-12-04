@@ -12,6 +12,7 @@ export const GUEST_NOTE_GRACE_MS = DAY_MS;
 export interface CleanupCounts {
   usedRefreshTokens: number;
   passwordResetTokens: number;
+  emailVerificationCodes: number;
   authSessions: number;
   guestNotes: number;
   /** Guests whose notes were removed. */
@@ -21,7 +22,7 @@ export interface CleanupCounts {
 /**
  * Removes rows nobody can use any more:
  * - refresh tokens past their expiry, kept until then only to detect reuse;
- * - password reset codes past their 10 minutes;
+ * - password reset codes past their 10 minutes, and email verification codes past their 30;
  * - sessions past the 15-minute idle or 7-day absolute limit, which the app would refuse anyway;
  * - notes of guests whose cookie has expired. The cookie is set once and lasts 30 days, and a guest's first note
  *   is written after it is set, so a guest whose first note is older than that can no longer reach any of them.
@@ -48,17 +49,19 @@ export async function purgeExpiredData(
   const lostGuestNotes = { guestId: { in: lostGuests }, userId: null };
 
   if (dryRun) {
-    const [usedRefreshTokens, passwordResetTokens, authSessions, guestNotes] = await Promise.all([
+    const [usedRefreshTokens, passwordResetTokens, emailVerificationCodes, authSessions, guestNotes] = await Promise.all([
       db.usedRefreshToken.count({ where: expiredTokens }),
       db.passwordResetToken.count({ where: expiredTokens }),
+      db.emailVerificationCode.count({ where: expiredTokens }),
       db.authSession.count({ where: deadSessions }),
       lostGuests.length ? db.note.count({ where: lostGuestNotes }) : 0,
     ]);
-    return { usedRefreshTokens, passwordResetTokens, authSessions, guestNotes, guests: lostGuests.length };
+    return { usedRefreshTokens, passwordResetTokens, emailVerificationCodes, authSessions, guestNotes, guests: lostGuests.length };
   }
 
   const usedRefreshTokens = (await db.usedRefreshToken.deleteMany({ where: expiredTokens })).count;
   const passwordResetTokens = (await db.passwordResetToken.deleteMany({ where: expiredTokens })).count;
+  const emailVerificationCodes = (await db.emailVerificationCode.deleteMany({ where: expiredTokens })).count;
   const authSessions = (await db.authSession.deleteMany({ where: deadSessions })).count;
   let guestNotes = 0;
   // In batches, to stay under SQLite's limit on query parameters.
@@ -66,5 +69,5 @@ export async function purgeExpiredData(
     const batch = lostGuests.slice(start, start + 500);
     guestNotes += (await db.note.deleteMany({ where: { guestId: { in: batch }, userId: null } })).count;
   }
-  return { usedRefreshTokens, passwordResetTokens, authSessions, guestNotes, guests: lostGuests.length };
+  return { usedRefreshTokens, passwordResetTokens, emailVerificationCodes, authSessions, guestNotes, guests: lostGuests.length };
 }

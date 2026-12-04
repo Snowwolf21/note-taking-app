@@ -251,6 +251,8 @@ test.describe('Signing in with guest notes', () => {
     await page.getByRole('dialog').getByLabel('Email address').fill('new@example.com');
     await page.getByRole('dialog').getByLabel('Password').fill('longpassword1');
     await page.getByRole('dialog').locator('button[type=submit]').click();
+    // A new account is asked for the emailed code; it can be entered later.
+    await page.getByRole('dialog').getByRole('button', { name: 'Later' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
   };
 

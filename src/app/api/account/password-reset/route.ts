@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { db } from '@/lib/db';
 import { sendPasswordResetEmail } from '@/lib/email';
 import { apiRoute } from '@/lib/api-handler';
+import { checkRateLimit } from '@/lib/rate-limit';
 import { createErrorResponse } from '@/lib/api-response';
 
 const ForgotPasswordSchema = z.object({
@@ -17,6 +18,12 @@ export const POST = apiRoute({ name: 'forgot-password', readBody: true, rateLimi
   const parsed = ForgotPasswordSchema.safeParse(body);
   if (!parsed.success) return createErrorResponse(parsed.error.issues[0].message, 400, requestId);
   const email = parsed.data.email.toLowerCase().trim();
+
+  // Each request emails the address, whichever IPs ask: 3 per email per 15 minutes. Checked before the
+  // lookup, so it answers the same for addresses with and without an account.
+  if (!(await checkRateLimit(`reset-request:${email}`, { limit: 3, windowMs: 15 * 60_000 }))) {
+    return createErrorResponse('Too many reset codes requested for this email. Please wait 15 minutes and try again.', 429, requestId);
+  }
 
   const user = await db.user.findUnique({ where: { email } });
   if (!user) return NextResponse.json({ message: SENT });

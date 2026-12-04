@@ -42,6 +42,9 @@ export class MockApi {
   /** Notes that exist on the server but are not on the first list page. */
   unlisted = new Set<string>();
   signedIn = true;
+  /** A new account starts unverified; the code '123456' verifies it. */
+  emailVerified = true;
+  verificationCodesSent = 0;
   /** Delays list responses after they are computed, like a slow network. */
   listDelayMs = 0;
   notes: MockNote[] = [
@@ -67,15 +70,22 @@ export class MockApi {
 
       if (url.pathname === '/api/auth/session/activity') return json({ success: true });
       if (url.pathname === '/api/account/settings') return json({ success: true });
+      const user = () => ({ id: 'u1', email: 'test@example.com', name: 'Test User', colorTheme: 'dark', fontTheme: 'sans', emailVerified: this.emailVerified });
+      if (url.pathname === '/api/account/email-verification') {
+        this.verificationCodesSent++;
+        return json({ message: 'We sent a code to test@example.com.' });
+      }
+      if (url.pathname === '/api/account/email-verification/confirm') {
+        if (request.postDataJSON()?.code !== '123456') return json({ error: 'Invalid or expired verification code.' }, 400);
+        this.emailVerified = true;
+        return json({ user: user() });
+      }
       if (url.pathname === '/api/auth/session' || url.pathname === '/api/account') {
         // Signing in or creating an account starts a session; DELETE ends it.
         if (method === 'POST') this.signedIn = true;
+        if (method === 'POST' && url.pathname === '/api/account') this.emailVerified = false;
         if (method === 'DELETE') this.signedIn = false;
-        return json({
-          user: this.signedIn
-            ? { id: 'u1', email: 'test@example.com', name: 'Test User', colorTheme: 'dark', fontTheme: 'sans' }
-            : null,
-        });
+        return json({ user: this.signedIn ? user() : null });
       }
       if (url.pathname === '/api/social/accounts') return json({ accounts: [], configuredProviders: {} });
       if (url.pathname === '/api/auth/oauth/providers') return json({ providers: [] });

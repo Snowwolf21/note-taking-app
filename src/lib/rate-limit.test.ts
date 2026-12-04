@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { checkRateLimit, getClientIp } from './rate-limit';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { checkRateLimit, getClientIp, UNKNOWN_CLIENT } from './rate-limit';
 
 describe('Rate Limiter Utilities', () => {
   describe('In-Memory Sliding Window Fallback', () => {
@@ -39,57 +39,51 @@ describe('Rate Limiter Utilities', () => {
     });
   });
 
+  describe('peek', () => {
+    it('reports whether an attempt is allowed without counting one', async () => {
+      const key = `peek-${Date.now()}`;
+      const opts = { limit: 1, windowMs: 10_000 };
+      expect(await checkRateLimit(key, { ...opts, peek: true })).toBe(true);
+      expect(await checkRateLimit(key, { ...opts, peek: true })).toBe(true);
+      expect(await checkRateLimit(key, opts)).toBe(true);
+      expect(await checkRateLimit(key, { ...opts, peek: true })).toBe(false);
+    });
+  });
+
   describe('Client IP Extraction', () => {
-    it('prioritizes cf-connecting-ip when present', () => {
-      const req = new Request('http://localhost:3000/api/auth', {
-        headers: {
-          'cf-connecting-ip': '198.51.100.1',
-          'x-real-ip': '198.51.100.2',
-          'x-forwarded-for': '203.0.113.195, 70.41.3.18',
-        },
-      });
-      expect(getClientIp(req)).toBe('198.51.100.1');
+    const request = (headers: Record<string, string>) => new Request('http://localhost:3000/api/auth', { headers });
+    afterEach(() => { vi.unstubAllEnvs(); });
+
+    it('ignores every forwarding header unless a trusted proxy is configured', () => {
+      vi.stubEnv('TRUSTED_PROXY_HOPS', '');
+      for (const headers of <Record<string, string>[]>[
+        { 'x-forwarded-for': '203.0.113.7' },
+        { 'x-real-ip': '198.51.100.42' },
+        { 'cf-connecting-ip': '198.51.100.1' },
+        {},
+      ]) expect(getClientIp(request(headers))).toBe(UNKNOWN_CLIENT);
     });
 
-    it('prioritizes x-real-ip over x-forwarded-for', () => {
-      const req = new Request('http://localhost:3000/api/auth', {
-        headers: {
-          'x-real-ip': '198.51.100.42',
-          'x-forwarded-for': '203.0.113.195, 70.41.3.18',
-        },
-      });
-      expect(getClientIp(req)).toBe('198.51.100.42');
+    it('takes the address the trusted proxy appended, not the ones the client sent', () => {
+      vi.stubEnv('TRUSTED_PROXY_HOPS', '1');
+      expect(getClientIp(request({ 'x-forwarded-for': '1.2.3.4, 70.41.3.18' }))).toBe('70.41.3.18');
+      expect(getClientIp(request({ 'x-forwarded-for': '203.0.113.195' }))).toBe('203.0.113.195');
+      // A proxy never sets these, so a client could.
+      expect(getClientIp(request({ 'x-real-ip': '198.51.100.42', 'x-forwarded-for': '70.41.3.18' }))).toBe('70.41.3.18');
     });
 
-    it('extracts rightmost valid IP from multi-hop x-forwarded-for to prevent spoofing', () => {
-      // Leftmost is client-spoofed (e.g. 1.2.3.4), rightmost is proxy-appended
-      const req = new Request('http://localhost:3000/api/auth', {
-        headers: { 'x-forwarded-for': '1.2.3.4, 70.41.3.18' },
-      });
-      expect(getClientIp(req)).toBe('70.41.3.18');
+    it('counts hops from the right when there are several proxies', () => {
+      vi.stubEnv('TRUSTED_PROXY_HOPS', '2');
+      // client-sent, client (seen by the CDN), CDN (seen by the load balancer)
+      expect(getClientIp(request({ 'x-forwarded-for': '1.2.3.4, 203.0.113.9, 10.0.0.2' }))).toBe('203.0.113.9');
     });
 
-    it('extracts valid single-hop IP from x-forwarded-for', () => {
-      const req = new Request('http://localhost:3000/api/auth', {
-        headers: { 'x-forwarded-for': '203.0.113.195' },
-      });
-      expect(getClientIp(req)).toBe('203.0.113.195');
-    });
-
-    it('ignores invalid or malformed IP headers', () => {
-      const req = new Request('http://localhost:3000/api/auth', {
-        headers: {
-          'cf-connecting-ip': 'invalid-not-an-ip',
-          'x-real-ip': '999.999.999.999',
-          'x-forwarded-for': 'malicious; injection',
-        },
-      });
-      expect(getClientIp(req)).toBe('127.0.0.1');
-    });
-
-    it('falls back to 127.0.0.1 when no IP headers are present', () => {
-      const req = new Request('http://localhost:3000/api/auth');
-      expect(getClientIp(req)).toBe('127.0.0.1');
+    it('treats a malformed or missing address as unknown', () => {
+      vi.stubEnv('TRUSTED_PROXY_HOPS', '1');
+      expect(getClientIp(request({ 'x-forwarded-for': 'malicious; injection' }))).toBe(UNKNOWN_CLIENT);
+      expect(getClientIp(request({}))).toBe(UNKNOWN_CLIENT);
+      vi.stubEnv('TRUSTED_PROXY_HOPS', 'two');
+      expect(getClientIp(request({ 'x-forwarded-for': '203.0.113.195' }))).toBe(UNKNOWN_CLIENT);
     });
   });
 });

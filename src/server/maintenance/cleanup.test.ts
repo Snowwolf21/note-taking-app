@@ -22,7 +22,7 @@ const ids = async (rows: Promise<{ id: string }[]>) => (await rows).map((row) =>
 
 describe('cleaning up expired data', () => {
   beforeEach(async () => {
-    for (const table of ['note', 'authSession', 'usedRefreshToken', 'passwordResetToken', 'user'] as const) {
+    for (const table of ['note', 'authSession', 'usedRefreshToken', 'passwordResetToken', 'emailVerificationCode', 'user'] as const) {
       await (db[table] as { deleteMany: () => Promise<unknown> }).deleteMany();
     }
     await db.user.create({ data: { id: 'u1', email: 'a@example.com', passwordHash: 'x' } });
@@ -33,6 +33,11 @@ describe('cleaning up expired data', () => {
     await db.passwordResetToken.createMany({ data: [
       { id: 'code-expired', email: 'a@example.com', token: 't', expiresAt: ago(MIN), userId: 'u1' },
       { id: 'code-live', email: 'b@example.com', token: 't', expiresAt: ago(-5 * MIN) },
+    ] });
+    await db.user.create({ data: { id: 'u2', email: 'c@example.com', passwordHash: 'x' } });
+    await db.emailVerificationCode.createMany({ data: [
+      { userId: 'u1', codeHash: 'c', expiresAt: ago(MIN) },
+      { userId: 'u2', codeHash: 'c', expiresAt: ago(-10 * MIN) },
     ] });
     await db.authSession.createMany({ data: [
       { id: 's-active', userId: 'u1', createdAt: ago(6 * DAY), lastActivityAt: ago(MIN) },
@@ -52,24 +57,25 @@ describe('cleaning up expired data', () => {
 
   it('removes only what can no longer be used', async () => {
     const counts = await purgeExpiredData(db, { now });
-    expect(counts).toEqual({ usedRefreshTokens: 1, passwordResetTokens: 1, authSessions: 2, guestNotes: 2, guests: 1 });
+    expect(counts).toEqual({ usedRefreshTokens: 1, passwordResetTokens: 1, emailVerificationCodes: 1, authSessions: 2, guestNotes: 2, guests: 1 });
 
     expect(await ids(db.usedRefreshToken.findMany())).toEqual(['rt-live']);
     expect(await ids(db.passwordResetToken.findMany())).toEqual(['code-live']);
+    expect((await db.emailVerificationCode.findMany()).map((row) => row.userId)).toEqual(['u2']);
     expect(await ids(db.authSession.findMany())).toEqual(['s-active']);
     expect(await ids(db.note.findMany())).toEqual(['guest-live', 'mine']);
   });
 
   it('only counts in a dry run', async () => {
     const counts = await purgeExpiredData(db, { now, dryRun: true });
-    expect(counts).toEqual({ usedRefreshTokens: 1, passwordResetTokens: 1, authSessions: 2, guestNotes: 2, guests: 1 });
+    expect(counts).toEqual({ usedRefreshTokens: 1, passwordResetTokens: 1, emailVerificationCodes: 1, authSessions: 2, guestNotes: 2, guests: 1 });
     expect(await db.note.count()).toBe(4);
     expect(await db.authSession.count()).toBe(3);
   });
 
   it('can run again with nothing left to remove', async () => {
     await purgeExpiredData(db, { now });
-    expect(await purgeExpiredData(db, { now })).toEqual({ usedRefreshTokens: 0, passwordResetTokens: 0, authSessions: 0, guestNotes: 0, guests: 0 });
+    expect(await purgeExpiredData(db, { now })).toEqual({ usedRefreshTokens: 0, passwordResetTokens: 0, emailVerificationCodes: 0, authSessions: 0, guestNotes: 0, guests: 0 });
   });
 });
 
@@ -77,12 +83,13 @@ describe('indexes', () => {
   it.each([
     ['UsedRefreshToken', '"expiresAt" < ?', 'UsedRefreshToken_expiresAt_idx'],
     ['PasswordResetToken', '"expiresAt" < ?', 'PasswordResetToken_expiresAt_idx'],
+    ['EmailVerificationCode', '"expiresAt" < ?', 'EmailVerificationCode_expiresAt_idx'],
     ['AuthSession', '"createdAt" <= ?', 'AuthSession_createdAt_idx'],
     ['SocialPost', '"noteId" = ?', 'SocialPost_noteId_idx'],
     ['SocialPost', '"accountId" = ?', 'SocialPost_accountId_idx'],
     ['LinkedInPost', '"noteId" = ?', 'LinkedInPost_noteId_idx'],
   ])('let %s be searched by %s without reading the whole table', async (table, condition, index) => {
-    const plan = await db.$queryRawUnsafe<{ detail: string }[]>(`EXPLAIN QUERY PLAN SELECT id FROM "${table}" WHERE ${condition}`, 'x');
+    const plan = await db.$queryRawUnsafe<{ detail: string }[]>(`EXPLAIN QUERY PLAN SELECT rowid FROM "${table}" WHERE ${condition}`, 'x');
     expect(plan.map((step) => step.detail).join('\n')).toContain(index);
   });
 });

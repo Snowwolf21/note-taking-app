@@ -1,21 +1,23 @@
 'use client';
 
 import { useEffect, useState, type FormEvent } from 'react';
-import { KeyRound, Lock, Mail, User as UserIcon } from 'lucide-react';
+import { Hash, KeyRound, Lock, Mail, User as UserIcon } from 'lucide-react';
 import { GoogleLogo } from '@/components/GoogleLogo';
 import { Button, Dialog, FormMessage, TextField, type FormStatus } from '@/components/ui';
 import { postAuth } from '@/lib/auth-client';
-import type { AuthUser } from '@/store/useAppStore';
+import { newPasswordProblem, PASSWORD_MIN_LENGTH } from '@/lib/password-policy';
+import { useAppStore, type AuthModalView as AuthView, type AuthUser } from '@/store/useAppStore';
 
-type AuthView = 'login' | 'register' | 'changePassword';
 type OAuthProvider = 'google' | 'linkedin';
-type Field = 'email' | 'password' | 'currentPassword' | 'newPassword';
+type Field = 'email' | 'password' | 'currentPassword' | 'newPassword' | 'code';
+/** Views for a signed-in user, which offer no sign-in options. */
+const ACCOUNT_VIEWS: AuthView[] = ['changePassword', 'verifyEmail'];
 
 interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
   initialView?: AuthView;
-  onAuthSuccess: (user: AuthUser) => void;
+  onAuthSuccess: (user: AuthUser) => void | Promise<void>;
   onOpenForgotPassword: () => void;
   oauthError?: string | null;
 }
@@ -24,19 +26,25 @@ const TITLES: Record<AuthView, string> = {
   login: 'Sign in to Inkwell',
   register: 'Create your account',
   changePassword: 'Change password',
+  verifyEmail: 'Verify your email',
 };
 const SUBMIT_LABELS: Record<AuthView, string> = {
   login: 'Sign in',
   register: 'Create account',
   changePassword: 'Update password',
+  verifyEmail: 'Verify email',
 };
 const FIELDS: Record<AuthView, Field[]> = {
   login: ['email', 'password'],
   register: ['email', 'password'],
   changePassword: ['currentPassword', 'newPassword'],
+  verifyEmail: ['code'],
 };
 
 function validateField(field: Field, value: string, view: AuthView): string | undefined {
+  if (field === 'code') {
+    return /^\d{6}$/.test(value.trim()) ? undefined : 'Enter the 6-digit code from the email.';
+  }
   if (field === 'email') {
     const normalized = value.trim();
     if (!normalized) return 'Email address is required.';
@@ -46,10 +54,10 @@ function validateField(field: Field, value: string, view: AuthView): string | un
     }
     return undefined;
   }
+  const isNewPassword = field === 'newPassword' || (field === 'password' && view === 'register');
+  if (isNewPassword) return newPasswordProblem(value);
   if (!value) return 'Password is required.';
   if (value.length > 128) return 'Password must be 128 characters or fewer.';
-  const isNewPassword = field === 'newPassword' || (field === 'password' && view === 'register');
-  if (isNewPassword && value.length < 6) return 'Password must be at least 6 characters.';
   return undefined;
 }
 
@@ -63,13 +71,17 @@ export function AuthModal({
 }: AuthModalProps) {
   const [view, setView] = useState<AuthView>(initialView);
   const [name, setName] = useState('');
-  const [values, setValues] = useState<Record<Field, string>>({ email: '', password: '', currentPassword: '', newPassword: '' });
+  const [values, setValues] = useState<Record<Field, string>>({ email: '', password: '', currentPassword: '', newPassword: '', code: '' });
   const [touched, setTouched] = useState<Partial<Record<Field, boolean>>>({});
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState<FormStatus | null>(null);
   const [oauthProviders, setOauthProviders] = useState<OAuthProvider[]>([]);
   const [oauthProvidersLoading, setOauthProvidersLoading] = useState(false);
   const [oauthProvidersError, setOauthProvidersError] = useState(false);
+  const [resending, setResending] = useState(false);
+  const user = useAppStore((state) => state.user);
+  const setUser = useAppStore((state) => state.setUser);
+  const openAuthModal = useAppStore((state) => state.openAuthModal);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -79,7 +91,7 @@ export function AuthModal({
   }, [initialView, isOpen, oauthError]);
 
   useEffect(() => {
-    if (!isOpen || initialView === 'changePassword') return;
+    if (!isOpen || ACCOUNT_VIEWS.includes(initialView)) return;
     let isCurrent = true;
     setOauthProvidersLoading(true);
     setOauthProvidersError(false);
@@ -109,6 +121,19 @@ export function AuthModal({
   }, [initialView, isOpen]);
 
   if (!isOpen) return null;
+
+  const resendCode = async () => {
+    setResending(true);
+    setStatus(null);
+    try {
+      const { message } = await postAuth<{ message: string }>('send-verification', {});
+      setStatus({ kind: 'success', text: message });
+    } catch (error) {
+      setStatus({ kind: 'error', text: error instanceof Error ? error.message : 'Something went wrong. Please try again.' });
+    } finally {
+      setResending(false);
+    }
+  };
 
   const switchView = (next: AuthView) => {
     setView(next);
@@ -144,11 +169,20 @@ export function AuthModal({
         setTouched({});
         setStatus({ kind: 'success', text: 'Password updated.' });
         setTimeout(onClose, 1500);
+      } else if (view === 'verifyEmail') {
+        const { user: verified } = await postAuth<{ user: AuthUser }>('verify-email', { code: values.code.trim() });
+        setValues((current) => ({ ...current, code: '' }));
+        setTouched({});
+        setUser(verified);
+        setStatus({ kind: 'success', text: 'Email verified. Thank you!' });
+        setTimeout(onClose, 1500);
       } else {
-        const { user } = await postAuth<{ user: AuthUser }>(view, view === 'register' ? { email, password, name } : { email, password });
+        const { user: authenticated } = await postAuth<{ user: AuthUser }>(view, view === 'register' ? { email, password, name } : { email, password });
         setValues((current) => ({ ...current, password: '' }));
-        onAuthSuccess(user);
-        onClose();
+        await onAuthSuccess(authenticated);
+        // A new account gets a code by email; ask for it while the email is still open.
+        if (view === 'register' && authenticated.emailVerified === false) openAuthModal('verifyEmail');
+        else onClose();
       }
     } catch (error) {
       setStatus({ kind: 'error', text: error instanceof Error ? error.message : 'Something went wrong. Please try again.' });
@@ -162,10 +196,18 @@ export function AuthModal({
       <FormMessage status={status} />
 
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-        {view === 'changePassword' ? (
+        {view === 'verifyEmail' ? (
+          <>
+            <p className="text-sm text-(--text-muted)">
+              We sent a 6-digit code to <span className="font-semibold text-(--text-main)">{user?.email ?? 'your email'}</span>.
+              It expires in 30 minutes.
+            </p>
+            <TextField label="Verification code" icon={Hash} inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="123456" required {...fieldProps('code')} />
+          </>
+        ) : view === 'changePassword' ? (
           <>
             <TextField label="Current password" icon={KeyRound} type="password" autoComplete="current-password" required {...fieldProps('currentPassword')} />
-            <TextField label="New password" icon={KeyRound} type="password" autoComplete="new-password" placeholder="At least 6 characters" required {...fieldProps('newPassword')} />
+            <TextField label="New password" icon={KeyRound} type="password" autoComplete="new-password" placeholder={`At least ${PASSWORD_MIN_LENGTH} characters`} required {...fieldProps('newPassword')} />
           </>
         ) : (
           <>
@@ -178,7 +220,7 @@ export function AuthModal({
               icon={KeyRound}
               type="password"
               autoComplete={view === 'register' ? 'new-password' : 'current-password'}
-              placeholder={view === 'register' ? 'At least 6 characters' : undefined}
+              placeholder={view === 'register' ? `At least ${PASSWORD_MIN_LENGTH} characters` : undefined}
               required
               labelAction={view === 'login' && (
                 <Button variant="link" size="sm" onClick={() => { onClose(); onOpenForgotPassword(); }}>
@@ -192,7 +234,16 @@ export function AuthModal({
         <Button type="submit" size="lg" fullWidth isLoading={loading}>{SUBMIT_LABELS[view]}</Button>
       </form>
 
-      {view !== 'changePassword' && (
+      {view === 'verifyEmail' && (
+        <div className="flex flex-wrap items-center justify-center gap-x-4 text-sm">
+          <Button variant="link" onClick={resendCode} disabled={resending}>
+            {resending ? 'Sending…' : 'Send a new code'}
+          </Button>
+          <Button variant="link" onClick={onClose}>Later</Button>
+        </div>
+      )}
+
+      {!ACCOUNT_VIEWS.includes(view) && (
         <>
           {oauthProviders.length > 0 && (
             <div className="space-y-3">

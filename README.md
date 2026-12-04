@@ -18,6 +18,7 @@ A full-stack note-taking web application built with **Next.js 15**, **React 19**
 - ✅ Rich-text editing (TipTap) stored as Markdown, with a preview mode
 - ✅ User authentication: Register, Login, Logout
 - ✅ Forgot password / Reset password flow (secure 6-digit PIN)
+- ✅ Email verification with a 6-digit code, and an email to the owner whenever their password changes
 - ✅ Multi-destination social publishing to Facebook Pages, X, LinkedIn, and Threads (requires per-provider access and app credentials)
 - ✅ Guest mode with demo notes (no sign-in required)
 - ✅ Fully responsive: Mobile, Tablet, Desktop
@@ -106,6 +107,8 @@ The root route composes the landing page, workspace shell, feature hooks, and sh
 | `PUT /api/account/password` | Change the password with `{ currentPassword, newPassword }` |
 | `POST /api/account/password-reset` | Email a 6-digit reset code |
 | `POST /api/account/password-reset/confirm` | Set a new password with `{ email, code, newPassword }` |
+| `POST /api/account/email-verification` | Email the signed-in user a new 6-digit verification code |
+| `POST /api/account/email-verification/confirm` | Verify the signed-in user's email with `{ code }` |
 
 Every `POST`, `PUT`, `PATCH` and `DELETE` under `/api` is refused with `403` when it comes from another site. If the session cannot be checked (for example, the database is down), routes answer `503` with `Retry-After` instead of treating the user as signed out. `GET /api/health` answers `{ status }` to everyone, and the full report (database, memory, environment) when called with `Authorization: Bearer $HEALTH_CHECK_TOKEN`.
 
@@ -202,7 +205,8 @@ The two panels mirror each other's visibility condition exactly. `onBackMobile` 
 
 ```
 Register → hashPassword (bcrypt, 10 rounds)
-         → db.user.create
+         → db.user.create (email not yet verified)
+         → email a 6-digit verification code (30 minutes)
          → signToken (HS256 JWT, 1-day expiry)
          → setAuthCookie (httpOnly, sameSite: lax, secure in production)
 
@@ -226,7 +230,11 @@ Request  → cookies().get('auth_token')
 | Generic login error message | `"Invalid email or password"` whether email or password is wrong — prevents email enumeration attacks. |
 | `randomInt` from Node `crypto` | Cryptographically secure random reset PINs — not predictable like `Math.random()`. |
 | 10-minute reset PIN expiry | Short window limits brute-force attack surface on password reset codes. |
-| Rate limiting (10 req/min per IP) | Auth endpoints are rate-limited via `lib/rate-limit.ts`. Applies to login, register, forgot-password, reset-password. |
+| Rate limiting (10 req/min per IP) | Auth endpoints are rate-limited via `lib/rate-limit.ts`. Applies to login, register, forgot-password, reset-password and email verification. The client IP comes from `X-Forwarded-For` only when `TRUSTED_PROXY_HOPS` is set; otherwise every client shares one limit. |
+| Per-email limits | Whatever IPs the requests come from: 10 wrong passwords per email per 15 minutes pause sign-in to it, 3 reset codes per email per 15 minutes, 5 guesses per reset or verification code. |
+| Password rule | At least 8 characters and at most 72 bytes, since bcrypt ignores anything after 72 bytes. The same rule is checked in the forms and by the API. |
+| Email verification | A Google or LinkedIn sign-in for an email whose account was never verified takes that account over: its password is replaced, every session ends and the address is told. A verified account is linked as is. Completing a password reset also verifies the email. |
+| Password change notices | The owner is emailed when their password is changed, reset, or replaced by a Google/LinkedIn sign-in. |
 
 ---
 
@@ -364,6 +372,7 @@ The app starts in guest mode and seeds demo notes automatically on first load. A
 | `BACKUP_DIR` | Optional | Where `npm run db:backup` writes backups. Defaults to `./backups` (git-ignored); use another disk in production. |
 | `BACKUP_KEEP` | Optional | How many backups to keep. Defaults to 14. |
 | `HEALTH_CHECK_TOKEN` | Optional | Bearer token that unlocks the detailed `/api/health` report for monitoring. Without it, the endpoint only reports `{ status }`. |
+| `TRUSTED_PROXY_HOPS` | Required in production | How many proxies in front of the app append to `X-Forwarded-For` (1 for a single reverse proxy or most hosts, 2 for a CDN in front of a load balancer). Without it, every client shares one rate limit. The app must not be reachable without going through them. |
 
 ---
 

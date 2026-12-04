@@ -16,6 +16,8 @@ const urlOf = (file: string) => `/api/${path.dirname(file).split(path.sep).join(
  */
 const API = {
   '/api/account': ['POST'],
+  '/api/account/email-verification': ['POST'],
+  '/api/account/email-verification/confirm': ['POST'],
   '/api/account/password': ['PUT'],
   '/api/account/password-reset': ['POST'],
   '/api/account/password-reset/confirm': ['POST'],

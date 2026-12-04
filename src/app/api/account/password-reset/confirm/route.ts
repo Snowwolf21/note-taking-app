@@ -5,16 +5,18 @@ import { db } from '@/lib/db';
 import { hashPassword, revokeAllUserSessions } from '@/lib/auth';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { apiRoute } from '@/lib/api-handler';
+import { sendPasswordChangedEmail } from '@/lib/email';
+import { newPasswordSchema } from '@/lib/password-policy';
 import { createErrorResponse } from '@/lib/api-response';
 
 const ResetPasswordSchema = z.object({
   email: z.string().email('Invalid email format').max(254),
   code: z.string().length(6, 'Reset code must be exactly 6 digits'),
-  newPassword: z.string().min(6, 'New password must be at least 6 characters').max(128),
+  newPassword: newPasswordSchema,
 });
 
 /** Sets a new password with an emailed code, then signs out every device. */
-export const POST = apiRoute({ name: 'reset-password', readBody: true, rateLimitPerMinute: 10 }, async ({ body, requestId }) => {
+export const POST = apiRoute({ name: 'reset-password', readBody: true, rateLimitPerMinute: 10 }, async ({ body, requestId, log }) => {
   const parsed = ResetPasswordSchema.safeParse(body);
   if (!parsed.success) return createErrorResponse(parsed.error.issues[0].message, 400, requestId);
   const { code, newPassword } = parsed.data;
@@ -32,9 +34,12 @@ export const POST = apiRoute({ name: 'reset-password', readBody: true, rateLimit
 
   const updatedUser = await db.user.update({
     where: { email },
-    data: { passwordHash: await hashPassword(newPassword) },
+    // The code arrived at this address, which proves the owner receives its mail.
+    data: { passwordHash: await hashPassword(newPassword), emailVerifiedAt: new Date() },
   });
   await db.passwordResetToken.delete({ where: { id: resetRecord.id } });
   await revokeAllUserSessions(updatedUser.id);
+  await sendPasswordChangedEmail(updatedUser.email, { reason: 'reset', at: new Date() })
+    .catch((error) => log.error('Password change notice failed', error));
   return NextResponse.json({ message: 'Password reset successfully! You can now log in.' });
 });

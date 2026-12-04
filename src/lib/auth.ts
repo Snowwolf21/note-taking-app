@@ -55,12 +55,14 @@ export interface UserSession {
   name?: string | null;
   fontTheme: string;
   colorTheme: string;
+  /** Whether the owner has confirmed they receive mail at `email`. */
+  emailVerified: boolean;
 }
 
 /** Copies only the public fields, so the password hash can never reach a response. */
-function toUserSession(user: UserSession): UserSession {
+function toUserSession(user: Omit<UserSession, 'emailVerified'> & { emailVerifiedAt?: Date | null }): UserSession {
   const { id, email, name, fontTheme, colorTheme } = user;
-  return { id, email, name, fontTheme, colorTheme };
+  return { id, email, name, fontTheme, colorTheme, emailVerified: Boolean(user.emailVerifiedAt) };
 }
 
 function isSessionExpired(session: { createdAt: Date; lastActivityAt: Date }, now = Date.now()): boolean {

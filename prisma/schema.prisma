@@ -12,6 +12,9 @@ datasource db {
 model User {
   id                  String               @id @default(uuid())
   email               String               @unique
+  /// When the owner proved they receive mail at `email`. Until then, Google or LinkedIn sign-in with the same
+  /// address takes the account over instead of joining whoever registered it.
+  emailVerifiedAt     DateTime?
   passwordHash        String
   name                String?
   fontTheme           String               @default("sans") // "sans", "serif", "monospace"
@@ -22,6 +25,7 @@ model User {
   authSessions        AuthSession[]
   oauthIdentities     OAuthIdentity[]
   passwordResetTokens PasswordResetToken[]
+  emailVerification   EmailVerificationCode?
   linkedInConnection  LinkedInConnection?
   linkedInPosts       LinkedInPost[]
   socialAccounts      SocialAccount[]
@@ -169,5 +173,16 @@ model PasswordResetToken {
   user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([expiresAt])
+}
+
+/// The code that proves the owner receives mail at their account's email. One active code per user.
+model EmailVerificationCode {
+  userId    String   @id
+  codeHash  String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   @@index([expiresAt])
 }

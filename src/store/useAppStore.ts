@@ -10,9 +10,11 @@ export interface AuthUser {
   name?: string | null;
   colorTheme: string;
   fontTheme: string;
+  /** Whether the owner has confirmed they receive mail at `email`. */
+  emailVerified?: boolean;
 }
 
-type AuthModalView = 'login' | 'register' | 'changePassword';
+export type AuthModalView = 'login' | 'register' | 'changePassword' | 'verifyEmail';
 
 interface AppState {
   // ── Navigation ────────────────────────────────────────────────────────────

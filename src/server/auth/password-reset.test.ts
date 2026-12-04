@@ -12,7 +12,11 @@ vi.mock('node:crypto', async (importOriginal) => {
   return { ...crypto, default: crypto, randomInt: () => Number(code.next) };
 });
 vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => undefined, set: () => undefined }) }));
-vi.mock('@/lib/email', () => ({ sendPasswordResetEmail: async () => ({ success: true }) }));
+vi.mock('@/lib/email', () => ({
+  sendPasswordResetEmail: async () => ({ success: true }),
+  sendEmailVerificationCode: async () => ({ success: true }),
+  sendPasswordChangedEmail: async () => ({ success: true }),
+}));
 
 let removeDatabase: () => void;
 let db: typeof import('@/lib/db')['db'];
@@ -30,6 +34,7 @@ afterAll(async () => {
   removeDatabase();
 });
 beforeEach(async () => {
+  (await import('@/lib/rate-limit')).clearMemoryRateLimits();
   code.next = '123456';
   await db.passwordResetToken.deleteMany();
   await db.user.deleteMany();

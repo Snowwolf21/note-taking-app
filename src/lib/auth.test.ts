@@ -160,7 +160,7 @@ describe('Auth Utilities & Security Audit Remediations', () => {
       } as any);
 
       const user = await getCurrentUser();
-      expect(user).toEqual(mockUser);
+      expect(user).toEqual({ ...mockUser, emailVerified: false });
     });
 
     it('rejects and purges session when idle timeout (>15 min) is exceeded', async () => {
