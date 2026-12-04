@@ -53,6 +53,7 @@ model AuthSession {
   @@index([userId])
   @@index([familyId])
   @@index([lastActivityAt])
+  @@index([createdAt])
 }
 
 model UsedRefreshToken {
@@ -65,6 +66,7 @@ model UsedRefreshToken {
 
   @@index([familyId])
   @@index([userId])
+  @@index([expiresAt])
 }
 
 model Note {
@@ -113,6 +115,7 @@ model LinkedInPost {
   note           Note?    @relation(fields: [noteId], references: [id], onDelete: SetNull)
 
   @@index([userId, createdAt])
+  @@index([noteId])
 }
 
 model SocialAccount {
@@ -150,14 +153,21 @@ model SocialPost {
 
   @@unique([requestId, accountId])
   @@index([userId, createdAt])
+  @@index([noteId])
+  @@index([accountId])
 }
 
+/// One active reset code per email. `token` is the SHA-256 of a 6-digit code: codes repeat across people,
+/// so it is not unique on its own.
 model PasswordResetToken {
   id        String   @id @default(uuid())
-  email     String
-  token     String   @unique
+  email     String   @unique
+  token     String
   expiresAt DateTime
   createdAt DateTime @default(now())
   userId    String?
   user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
 }

@@ -315,7 +315,7 @@ WCAG 2.1 Level AA requires full keyboard operability for all functionality. Scre
 
 ### Prerequisites
 
-- Node.js 18+
+- Node.js 22.18+ (the database scripts run TypeScript directly; CI uses Node 24)
 - npm 9+
 
 ### Installation
@@ -361,6 +361,8 @@ The app starts in guest mode and seeds demo notes automatically on first load. A
 | `X_CLIENT_SECRET` | Optional for public PKCE clients | X OAuth client secret, if the registered app is confidential. |
 | `THREADS_APP_ID` / `THREADS_APP_SECRET` | Required for Threads | Meta Threads app credentials. |
 | `THREADS_GRAPH_VERSION` | Required for Threads | Supported Threads Graph API version in `vNN.N` format. |
+| `BACKUP_DIR` | Optional | Where `npm run db:backup` writes backups. Defaults to `./backups` (git-ignored); use another disk in production. |
+| `BACKUP_KEEP` | Optional | How many backups to keep. Defaults to 14. |
 | `HEALTH_CHECK_TOKEN` | Optional | Bearer token that unlocks the detailed `/api/health` report for monitoring. Without it, the endpoint only reports `{ status }`. |
 
 ---
@@ -368,6 +370,28 @@ The app starts in guest mode and seeds demo notes automatically on first load. A
 ## 📁 Data Storage
 
 Prisma persists users, notes, drafts, password reset tokens, LinkedIn connections, and publish-attempt records in the SQLite/libSQL database configured by `DATABASE_URL`. When it is unset, local development uses `prisma/dev.db`. Apply the checked-in Prisma migrations before starting the application, including the note-draft and LinkedIn migrations.
+
+### Backups
+
+For a SQLite file database (`DATABASE_URL=file:...`, or the default `prisma/dev.db`):
+
+| Command | What it does |
+|---|---|
+| `npm run db:backup` | Copies the database into `BACKUP_DIR` while the app keeps running, checks the copy, writes a manifest (checksum, rows per table, applied migrations) and keeps the newest `BACKUP_KEEP` backups. |
+| `npm run db:restore-drill` | Restores the newest backup into a scratch folder, checks it against its manifest and reads it with the app's database client. Fails loudly if anything is off. Touches nothing else. |
+| `npm run db:restore -- latest --yes` | Replaces the database with the newest backup (or name a backup file). Stop the app first. The replaced database is kept as `<db>.before-restore-<time>`. |
+
+Schedule the backup and the restore test where the app runs, for example nightly with cron:
+
+```
+0 3 * * * cd /srv/inkwell && npm run db:backup && npm run db:restore-drill && npm run db:cleanup
+```
+
+Point `BACKUP_DIR` at another disk or synced storage: a backup on the same disk does not survive losing it. CI backs up and restores a freshly migrated database on every run. A remote libSQL/Turso database is backed up by the provider; the scripts refuse it, so enable point-in-time recovery there.
+
+### Cleanup
+
+`npm run db:cleanup` removes rows nobody can use any more: refresh tokens and reset codes past their expiry, sessions past the 15-minute idle or 7-day absolute limit, and the notes of guests whose 30-day guest cookie has expired (their first note is over 31 days old). Account notes are never touched. Add `-- --dry-run` to see the counts without deleting anything.
 
 ---
 

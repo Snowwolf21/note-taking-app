@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { hashPassword, revokeAllUserSessions } from '@/lib/auth';
@@ -25,14 +25,10 @@ export const POST = apiRoute({ name: 'reset-password', readBody: true, rateLimit
     return createErrorResponse('Too many verification attempts for this email. Please request a new code.', 429, requestId);
   }
 
-  const resetRecord = await db.passwordResetToken.findFirst({
-    where: {
-      email,
-      token: createHash('sha256').update(code.trim()).digest('hex'),
-      expiresAt: { gt: new Date() },
-    },
-  });
-  if (!resetRecord) return createErrorResponse('Invalid or expired password reset code.', 400, requestId);
+  const resetRecord = await db.passwordResetToken.findUnique({ where: { email } });
+  const codeMatches = resetRecord && resetRecord.expiresAt > new Date() &&
+    timingSafeEqual(Buffer.from(resetRecord.token), Buffer.from(createHash('sha256').update(code.trim()).digest('hex')));
+  if (!resetRecord || !codeMatches) return createErrorResponse('Invalid or expired password reset code.', 400, requestId);
 
   const updatedUser = await db.user.update({
     where: { email },

@@ -21,16 +21,18 @@ export const POST = apiRoute({ name: 'forgot-password', readBody: true, rateLimi
   const user = await db.user.findUnique({ where: { email } });
   if (!user) return NextResponse.json({ message: SENT });
 
-  // Only the newest code works.
-  await db.passwordResetToken.deleteMany({ where: { email } });
-  const code = randomInt(100000, 999999).toString();
-  await db.passwordResetToken.create({
-    data: {
-      email: user.email,
-      token: createHash('sha256').update(code).digest('hex'),
-      expiresAt: new Date(Date.now() + 10 * 60 * 1000),
-      userId: user.id,
-    },
+  // One code per email: a new request replaces the previous code, which then stops working.
+  const code = randomInt(100000, 1000000).toString();
+  const reset = {
+    token: createHash('sha256').update(code).digest('hex'),
+    expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+    userId: user.id,
+    createdAt: new Date(),
+  };
+  await db.passwordResetToken.upsert({
+    where: { email: user.email },
+    create: { email: user.email, ...reset },
+    update: reset,
   });
 
   const sendResult = await sendPasswordResetEmail(user.email, code);

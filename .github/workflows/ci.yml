@@ -18,7 +18,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: 'npm'
 
       - name: Install dependencies
@@ -38,6 +38,15 @@ jobs:
 
       - name: Run Unit Tests (Vitest)
         run: npm run test
+
+      - name: Back up and restore a migrated database
+        run: |
+          npx prisma migrate deploy
+          npm run db:backup
+          npm run db:restore-drill
+        env:
+          DATABASE_URL: file:${{ runner.temp }}/ci.db
+          BACKUP_DIR: ${{ runner.temp }}/backups
 
       - name: Run Production Build
         run: npm run build

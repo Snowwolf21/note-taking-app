@@ -2,6 +2,9 @@
   "name": "note-taking-app",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -10,7 +13,11 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "db:backup": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/db-backup.mts",
+    "db:restore-drill": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/db-restore-drill.mts",
+    "db:restore": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/db-restore.mts",
+    "db:cleanup": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/db-cleanup.mts"
   },
   "dependencies": {
     "@libsql/client": "^0.17.4",

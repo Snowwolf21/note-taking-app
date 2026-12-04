@@ -51,3 +51,6 @@ next-env.d.ts
 # playwright
 /test-results/
 /playwright-report/
+
+# database backups (contain user data — keep them out of git)
+/backups/

@@ -13,6 +13,7 @@ import {
   TOKEN_COOKIE_NAME,
   REFRESH_COOKIE_NAME,
   GUEST_COOKIE_NAME,
+  GUEST_COOKIE_MAX_AGE_SECONDS,
 } from './session-constants';
 import { logger } from './logger';
 
@@ -95,7 +96,7 @@ export async function getOrCreateGuestId(): Promise<string> {
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
       path: '/',
-      maxAge: 60 * 60 * 24 * 30, // 1 month
+      maxAge: GUEST_COOKIE_MAX_AGE_SECONDS,
     });
   }
   return guestId;
