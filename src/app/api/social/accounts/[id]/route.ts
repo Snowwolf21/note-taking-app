@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getCurrentUser } from '@/lib/auth';
+import { checkSession } from '@/lib/session-user';
 import { db } from '@/lib/db';
 import { isSameOriginSocialRequest } from '@/lib/social';
 
@@ -11,7 +11,9 @@ export async function DELETE(
     return NextResponse.json({ error: 'Cross-origin request rejected.' }, { status: 403 });
   }
 
-  const user = await getCurrentUser();
+  const session = await checkSession();
+  if (!session.ok) return session.response;
+  const { user } = session;
   if (!user) {
     return NextResponse.json({ error: 'Sign in to disconnect social accounts.' }, { status: 401 });
   }

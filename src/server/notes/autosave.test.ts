@@ -7,11 +7,11 @@ const { db } = vi.hoisted(() => {
 vi.mock('@/lib/db', () => ({ db }));
 vi.mock('@/lib/auth', () => ({ getCurrentUser: async () => ({ id: 'u1' }), getOrCreateGuestId: vi.fn() }));
 
-import { POST } from './route';
-import { PUT } from './[id]/route';
+import { POST } from './collection';
+import { PUT } from './item';
 
 const request = (method: string, body: unknown) =>
-  new Request('http://localhost/api/v1/notes', { method, body: JSON.stringify(body) });
+  new Request('http://localhost/api/notes', { method, body: JSON.stringify(body) });
 const stored = { id: 'n', userId: 'u1', guestId: null, title: 'T', content: 'C', tags: '[]', isArchived: true, isDraft: false };
 
 describe('notes API supports autosave', () => {

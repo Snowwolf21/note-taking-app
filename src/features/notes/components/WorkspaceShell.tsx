@@ -2,7 +2,7 @@
 
 import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
-import { NoteList, type NoteItem } from '@/components/NoteList';
+import { NoteList, type NoteItem, type NoteSummary } from '@/components/NoteList';
 import type { NoteEditorHandle } from '@/components/NoteEditor';
 // Not from the '@/components/editor' index, which would pull the whole editor into this page.
 import { EditorEmptyState } from '@/components/editor/EditorEmptyState';
@@ -17,7 +17,7 @@ import { NoteNotFoundError, type NoteCounts, type SaveNotePayload } from '@/hook
 interface WorkspaceShellProps {
   noteEditorRef: React.RefObject<NoteEditorHandle | null>;
   user: AuthUser | null;
-  notes: NoteItem[];
+  notes: NoteSummary[];
   counts: NoteCounts & { tagsMap: Record<string, number> };
   uniqueTags: string[];
   notesLoading: boolean;

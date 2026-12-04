@@ -1,7 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
-import { getCurrentUser } from '@/lib/auth';
+import { checkSession } from '@/lib/session-user';
 import { db } from '@/lib/db';
 import {
   assertTokenEncryptionConfigured,
@@ -150,7 +150,9 @@ export async function GET(
     return redirectResult(process.env.APP_URL!, provider, 'invalid_state');
   }
 
-  const currentUser = await getCurrentUser();
+  const session = await checkSession();
+  if (!session.ok) return redirectResult(process.env.APP_URL!, provider, 'unavailable');
+  const currentUser = session.user;
   if (!currentUser) return redirectResult(process.env.APP_URL!, provider, 'auth_required');
   if (currentUser.id !== state.userId) {
     return redirectResult(process.env.APP_URL!, provider, 'invalid_state');

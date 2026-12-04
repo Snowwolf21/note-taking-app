@@ -30,12 +30,12 @@ graph TD
         MW["Next.js Edge Middleware"]
         HMAC["Web Crypto HMAC-SHA256 Verification"]
         CSRF["Origin / Sec-Fetch-Site Validation"]
-        Rewriter["API Version Negotiator (v1/v2)"]
+        Rewriter["Notes API Rewrite (/api/notes → v2)"]
     end
 
     subgraph AppServer ["Application Server (Next.js Node.js Runtime)"]
-        AuthRoute["/api/auth (Login, Register, PIN Reset)"]
-        NotesRoute["/api/v1 & /api/v2/notes (CRUD, Drafts, Archive)"]
+        AuthRoute["/api/auth/session & /api/account (Sessions, Accounts, PIN Reset)"]
+        NotesRoute["/api/v2/notes (CRUD, Drafts, Archive, Trash)"]
         SocialRoute["/api/social (LinkedIn, X, FB, Threads)"]
         Logger["Structured JSON Logger (Correlation IDs)"]
         Limiter["Sliding-Window Rate Limiter (Redis / Memory)"]
@@ -105,12 +105,11 @@ src/
 Located in [`src/middleware.ts`](file:///Users/snowwolf/Desktop/Projects/note-taking-app/src/middleware.ts), running on the Edge runtime:
 
 1. **Correlation IDs**: Generates or forwards a unique `x-request-id` header for all requests, ensuring full end-to-end distributed tracing between client requests, edge operations, and server logs.
-2. **CSRF & Origin Hardening**: Validates `Sec-Fetch-Site` and `Origin`/`Referer` headers for mutating operations (`POST`, `PUT`, `PATCH`, `DELETE`).
+2. **CSRF & Origin Hardening**: Refuses every mutating API request (`POST`, `PUT`, `PATCH`, `DELETE`) whose `Origin` is another site or whose `Sec-Fetch-Site` is `cross-site`.
 3. **HMAC-SHA256 Request Signing**: Any external API caller or non-browser client making mutating calls against note routes must supply a cryptographic `x-signature` header verified via Web Crypto (`crypto.subtle`). Legitimate same-origin browser sessions holding verified session cookies bypass HMAC.
-4. **Transparent Content-Negotiation & API Version Rewriting**:
-   - Unversioned `/api/notes` routes automatically negotiate versions based on `Accept-Version: 1` or `Accept: application/json; version=1`.
-   - Defaults to `v2` via internal URL rewriting (`/api/v2/notes`).
-   - If `v1` is requested, automatically rewrites to `/api/v1/notes` and injects RFC-standard `Deprecation`, `Sunset`, and `Warning` HTTP response headers.
+4. **API Versions**:
+   - Unversioned `/api/notes` routes are rewritten internally to `/api/v2/notes`.
+   - v1 reached its announced end of life on 2026-08-24: `/api/v1/*`, `Accept-Version: 1` and `Accept: application/json; version=1` get `410 Gone` with a pointer to `/api/notes`.
 
 ---
 

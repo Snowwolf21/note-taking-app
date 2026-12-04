@@ -1,7 +1,7 @@
 import { markdownToPlainText } from '@/lib/markdown-plain-text';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getCurrentUser } from '@/lib/auth';
+import { checkSession } from '@/lib/session-user';
 import { db } from '@/lib/db';
 import {
   decryptAccessToken,
@@ -260,7 +260,9 @@ export async function POST(request: Request) {
     return createErrorResponse('Cross-origin request rejected.', 403, reqId);
   }
 
-  const user = await getCurrentUser();
+  const session = await checkSession(reqId);
+  if (!session.ok) return session.response;
+  const { user } = session;
   if (!user) {
     return createErrorResponse('Sign in to publish to social networks.', 401, reqId);
   }

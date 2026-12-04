@@ -1,10 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { getCurrentUser } from '@/lib/auth';
+import { checkSession } from '@/lib/session-user';
 import {
   assertTokenEncryptionConfigured,
-  getLinkedInConfig,
   LinkedInConfigurationError,
+  startLinkedInAuthorization,
 } from '@/lib/linkedin';
 import {
   getSocialProviderConfig,
@@ -21,17 +21,16 @@ export async function GET(
     return NextResponse.json({ error: 'Unsupported social provider.' }, { status: 404 });
   }
 
-  const user = await getCurrentUser();
+  const session = await checkSession();
+  if (!session.ok) return session.response;
+  const { user } = session;
   if (!user) {
     return NextResponse.json({ error: 'Sign in before connecting social accounts.' }, { status: 401 });
   }
 
   try {
     assertTokenEncryptionConfigured();
-    if (provider === 'linkedin') {
-      getLinkedInConfig();
-      return NextResponse.redirect(new URL('/api/integrations/linkedin/connect', new URL(_request.url)));
-    }
+    if (provider === 'linkedin') return startLinkedInAuthorization(user.id);
 
     const config = getSocialProviderConfig(provider);
     const state = randomBytes(32).toString('base64url');

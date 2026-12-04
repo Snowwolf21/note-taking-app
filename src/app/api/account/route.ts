@@ -1,0 +1,34 @@
+import { NextResponse } from 'next/server';
+import { z } from 'zod';
+import { db } from '@/lib/db';
+import { createAuthSession, hashPassword, setAuthCookies } from '@/lib/auth';
+import { apiRoute } from '@/lib/api-handler';
+import { createErrorResponse } from '@/lib/api-response';
+import { claimGuestNotes, seedDemoNotes, toAuthUser } from '@/server/auth/account';
+
+const RegisterSchema = z.object({
+  email: z.string().email('Invalid email format').max(254),
+  password: z.string().min(6, 'Password must be at least 6 characters').max(128),
+  name: z.string().max(100).optional(),
+});
+
+/** Creates an account and signs it in. Guest notes move into it; without any, it starts with the demo notes. */
+export const POST = apiRoute({ name: 'register', readBody: true, rateLimitPerMinute: 10 }, async ({ body, requestId }) => {
+  const parsed = RegisterSchema.safeParse(body);
+  if (!parsed.success) return createErrorResponse(parsed.error.issues[0].message, 400, requestId);
+  const { password, name } = parsed.data;
+  const email = parsed.data.email.toLowerCase().trim();
+
+  if (await db.user.findUnique({ where: { email }, select: { id: true } })) {
+    return createErrorResponse('An account with this email already exists.', 409, requestId);
+  }
+
+  const user = await db.user.create({
+    data: { email, passwordHash: await hashPassword(password), name: name?.trim() || null },
+  });
+  if ((await claimGuestNotes(user.id)) === 0) await seedDemoNotes(user.id);
+
+  const { accessToken, refreshToken } = await createAuthSession({ userId: user.id, email: user.email });
+  await setAuthCookies(accessToken, refreshToken);
+  return NextResponse.json({ user: toAuthUser(user) });
+});

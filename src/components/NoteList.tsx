@@ -7,7 +7,6 @@ import { AppLink } from '@/components/ui/AppLink';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { Button } from '@/components/ui/Button';
 import { TRASH_RETENTION_DAYS } from '@/lib/trash';
-import { markdownToPlainText } from '@/lib/markdown-plain-text';
 
 export interface NoteItem {
   id: string;
@@ -22,8 +21,11 @@ export interface NoteItem {
   deletedAt?: string | null;
 }
 
+/** A note as the list holds it: the full text is only loaded for the note that is open. */
+export type NoteSummary = Omit<NoteItem, 'content'> & { preview: string };
+
 interface NoteListProps {
-  notes: NoteItem[];
+  notes: NoteSummary[];
   tags?: string[];
   isLoading: boolean;
   loadError: string | null;
@@ -283,7 +285,7 @@ export function NoteList({
         ) : (
           notes.map((note) => {
             const isSelected = selectedNoteId === note.id;
-            const snippet = markdownToPlainText(note.content.slice(0, 400)).replace(/\s+/g, ' ').slice(0, 80);
+            const snippet = note.preview;
 
             return (
               <div

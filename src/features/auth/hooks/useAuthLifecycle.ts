@@ -39,7 +39,7 @@ export function useAuthLifecycle(onOAuthWorkspaceEntry: () => void) {
 
     void (async () => {
       try {
-        const response = await fetch('/api/auth');
+        const response = await fetch('/api/auth/session');
         if (!response.ok) throw new Error(`Auth status request failed: ${response.status}`);
         const data = await response.json();
         if (data.user) {

@@ -83,7 +83,9 @@ model Note {
   linkedInPosts LinkedInPost[]
   socialPosts   SocialPost[]
 
-  @@index([guestId])
+  // Every list query filters by owner and trash state, then sorts by date.
+  @@index([userId, deletedAt, updatedAt])
+  @@index([guestId, deletedAt, updatedAt])
 }
 
 model LinkedInConnection {

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getCurrentUser } from '@/lib/auth';
+import { checkSession } from '@/lib/session-user';
 import { db } from '@/lib/db';
 import { getConfiguredSocialProviders } from '@/lib/social';
 import { logger } from '@/lib/logger';
@@ -9,7 +9,9 @@ export async function GET(request: Request) {
   const requestId = request.headers.get('x-request-id') || undefined;
   const log = logger.child({ module: 'api/social/accounts', requestId });
 
-  const user = await getCurrentUser();
+  const session = await checkSession(requestId);
+  if (!session.ok) return session.response;
+  const { user } = session;
   if (!user) {
     return createErrorResponse('Sign in to view connected social accounts.', 401, requestId);
   }

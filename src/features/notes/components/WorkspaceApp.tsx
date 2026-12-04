@@ -158,10 +158,10 @@ function WorkspaceAppContent() {
     async (theme: string) => {
       setColorTheme(theme);
       if (!user) return;
-      const response = await fetch('/api/auth', {
-        method: 'POST',
+      const response = await fetch('/api/account/settings', {
+        method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'update-settings', colorTheme: theme }),
+        body: JSON.stringify({ colorTheme: theme }),
       });
       if (!response.ok) throw new Error('Could not save the color theme preference.');
     },
@@ -172,10 +172,10 @@ function WorkspaceAppContent() {
     async (font: string) => {
       setFontTheme(font);
       if (!user) return;
-      const response = await fetch('/api/auth', {
-        method: 'POST',
+      const response = await fetch('/api/account/settings', {
+        method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'update-settings', fontTheme: font }),
+        body: JSON.stringify({ fontTheme: font }),
       });
       if (!response.ok) throw new Error('Could not save the font preference.');
     },

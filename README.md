@@ -60,11 +60,15 @@ src/
 │   ├── page.tsx              # App entry point — composes landing and workspace
 │   ├── globals.css           # CSS custom properties for all themes
 │   └── api/
-│       ├── auth/route.ts     # All auth actions via POST body action field
-│       ├── v1/notes/         # Legacy v1 note API handlers
-│       ├── v2/notes/         # v2 adapters over the shared note handlers
-│       ├── integrations/linkedin/ # Existing LinkedIn OAuth callback compatibility
+│       ├── auth/session/     # Sign in, sign out, current user, refresh, activity
+│       ├── auth/oauth/       # Google and LinkedIn sign-in
+│       ├── account/          # Registration, settings, password change and reset
+│       ├── v2/notes/         # The notes API (served at /api/notes)
+│       ├── integrations/linkedin/callback/ # LinkedIn's registered OAuth redirect URL
 │       └── social/               # Multi-provider account connections and publishing
+├── server/
+│   ├── notes/                # Note handlers shared by the notes API
+│   └── auth/                 # Account helpers shared by the auth routes
 ├── components/
 │   ├── Sidebar.tsx           # Left nav: views, tags, user profile
 │   ├── NoteList.tsx          # Middle column: note cards with actions
@@ -86,7 +90,24 @@ src/
     └── useAppStore.ts        # Zustand global state
 ```
 
-The root route composes the landing page, workspace shell, feature hooks, and shared dialogs. Authentication restoration and idle expiry live under `features/auth`; note navigation and mutations live under `features/notes`. `/api/notes` negotiates the API version and defaults to v2; clients can request v1 with `Accept-Version: 1` or `Accept: application/json; version=1`. Both versioned route trees use the same note ownership, validation, and persistence handlers. V2 adds response metadata only; it does not invent fields that are absent from the database.
+The root route composes the landing page, workspace shell, feature hooks, and shared dialogs. Authentication restoration and idle expiry live under `features/auth`; note navigation and mutations live under `features/notes`. `/api/notes` serves v2. The v1 API reached its announced end of life on 2026-08-24: `/api/v1/*` and requests for `Accept-Version: 1` get `410 Gone`. V2 adds response metadata only; it does not invent fields that are absent from the database. A note list carries an 80-character `preview` instead of the full text, which `GET /api/notes/:id` returns. Another owner's note is answered exactly like a missing one (`404`).
+
+### Account and session API
+
+| Request | Purpose |
+|---|---|
+| `GET /api/auth/session` | The signed-in user, or `{ user: null, sessionExpired }` |
+| `POST /api/auth/session` | Sign in with `{ email, password }` |
+| `DELETE /api/auth/session` | Sign out |
+| `POST /api/auth/session/refresh` | Rotate the refresh token |
+| `POST /api/auth/session/activity` | Record activity for the 15-minute idle limit |
+| `POST /api/account` | Create an account (`409` if the email is taken) |
+| `PATCH /api/account/settings` | Save `colorTheme` and/or `fontTheme` |
+| `PUT /api/account/password` | Change the password with `{ currentPassword, newPassword }` |
+| `POST /api/account/password-reset` | Email a 6-digit reset code |
+| `POST /api/account/password-reset/confirm` | Set a new password with `{ email, code, newPassword }` |
+
+Every `POST`, `PUT`, `PATCH` and `DELETE` under `/api` is refused with `403` when it comes from another site. If the session cannot be checked (for example, the database is down), routes answer `503` with `Retry-After` instead of treating the user as signed out. `GET /api/health` answers `{ status }` to everyone, and the full report (database, memory, environment) when called with `Authorization: Bearer $HEALTH_CHECK_TOKEN`.
 
 ---
 
@@ -340,6 +361,7 @@ The app starts in guest mode and seeds demo notes automatically on first load. A
 | `X_CLIENT_SECRET` | Optional for public PKCE clients | X OAuth client secret, if the registered app is confidential. |
 | `THREADS_APP_ID` / `THREADS_APP_SECRET` | Required for Threads | Meta Threads app credentials. |
 | `THREADS_GRAPH_VERSION` | Required for Threads | Supported Threads Graph API version in `vNN.N` format. |
+| `HEALTH_CHECK_TOKEN` | Optional | Bearer token that unlocks the detailed `/api/health` report for monitoring. Without it, the endpoint only reports `{ status }`. |
 
 ---
 

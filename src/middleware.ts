@@ -87,24 +87,30 @@ export async function middleware(request: NextRequest) {
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set('x-request-id', requestId);
 
+  // v1 reached its announced end of life on 2026-08-24.
+  const acceptHeader = request.headers.get('accept') || '';
+  const wantsV1 = request.headers.get('accept-version') === '1' || acceptHeader.includes('version=1');
+  if (path === '/api/v1' || path.startsWith('/api/v1/') || ((path === '/api/notes' || path.startsWith('/api/notes/')) && wantsV1)) {
+    const res = NextResponse.json(
+      { error: 'API v1 was removed on 2026-08-24. Use /api/notes, which serves v2.' },
+      { status: 410 },
+    );
+    res.headers.set('x-request-id', requestId);
+    return res;
+  }
+
   const isNoteRoute =
     path === '/api/notes' ||
     path.startsWith('/api/notes/') ||
-    path.startsWith('/api/v1/notes') ||
     path.startsWith('/api/v2/notes');
 
-  // 1. Signature Validation (Mutating requests on note endpoints only)
   const method = request.method;
   const mutatingMethods = ['POST', 'PUT', 'PATCH', 'DELETE'];
+  const isBrowserSameOrigin = isSameOriginRequest(request);
 
-  if (isNoteRoute && mutatingMethods.includes(method)) {
-    const hasSessionCookie =
-      request.cookies.has('auth_token') ||
-      request.cookies.has('refresh_token') ||
-      request.cookies.has('guest_token');
-    const isBrowserSameOrigin = isSameOriginRequest(request);
-
-    // If an Origin or Referer is present from a foreign origin, reject outright
+  // 1. Another site's page must not be able to use this browser's cookies to change anything.
+  // Browsers send Origin with every POST, PUT, PATCH and DELETE, so a foreign one is a cross-site request.
+  if (mutatingMethods.includes(method)) {
     const origin = request.headers.get('origin');
     const secFetchSite = request.headers.get('sec-fetch-site');
     if (secFetchSite === 'cross-site' || (origin && !isBrowserSameOrigin)) {
@@ -112,6 +118,14 @@ export async function middleware(request: NextRequest) {
       res.headers.set('x-request-id', requestId);
       return res;
     }
+  }
+
+  // 2. Signature validation (mutating requests on note endpoints only)
+  if (isNoteRoute && mutatingMethods.includes(method)) {
+    const hasSessionCookie =
+      request.cookies.has('auth_token') ||
+      request.cookies.has('refresh_token') ||
+      request.cookies.has('guest_token');
 
     // Only genuine same-origin browser sessions bypass HMAC; other clients must sign the request.
     const bypassHmac = hasSessionCookie && isBrowserSameOrigin;
@@ -140,34 +154,17 @@ export async function middleware(request: NextRequest) {
     }
   }
 
-  // 2. Version negotiation & internal rewrite for the unversioned notes API.
+  // 3. The unversioned notes API serves v2.
   if (path === '/api/notes' || path.startsWith('/api/notes/')) {
-    let version = 'v2';
-    const acceptHeader = request.headers.get('accept') || '';
-    const acceptVersionHeader = request.headers.get('accept-version');
-
-    if (acceptVersionHeader === '1' || acceptHeader.includes('version=1')) {
-      version = 'v1';
-    }
-
     const rewrittenUrl = new URL(request.nextUrl);
-    rewrittenUrl.pathname = path.replace('/api/notes', `/api/${version}/notes`);
+    rewrittenUrl.pathname = path.replace('/api/notes', '/api/v2/notes');
 
     const response = NextResponse.rewrite(rewrittenUrl, {
       request: {
         headers: requestHeaders,
       },
     });
-
     response.headers.set('x-request-id', requestId);
-
-    // 3. Inject Sunset & Deprecation Headers for legacy V1 APIs
-    if (version === 'v1') {
-      response.headers.set('Deprecation', 'true');
-      response.headers.set('Sunset', 'Mon, 24 Aug 2026 18:00:00 GMT');
-      response.headers.set('Warning', '299 - "API version v1 is deprecated and will be removed on 2026-08-24. Please upgrade to v2."');
-    }
-
     return response;
   }
 

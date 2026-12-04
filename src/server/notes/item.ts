@@ -3,9 +3,10 @@ import { z } from 'zod';
 import { db } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
 import { getNoteOwner, ownsNote } from '@/lib/note-ownership';
-import { safeParseTags } from '@/lib/utils';
+import { toNoteResponse } from '@/lib/note-response';
 import { logger } from '@/lib/logger';
-import { createErrorResponse } from '@/lib/api-response';
+import { createErrorResponse, unexpectedErrorResponse } from '@/lib/api-response';
+import { readJsonObject } from '@/lib/api-request';
 
 // ─── Zod Schemas ─────────────────────────────────────────────────────────────
 
@@ -22,6 +23,7 @@ const PatchNoteSchema = z.union([
   z.object({ isArchived: z.boolean() }),
 ], { message: 'Send either isArchived (boolean) or restore: true' });
 
+const NOT_FOUND = 'Note not found';
 const IN_TRASH_ERROR = 'This note is in the trash. Restore it to make changes.';
 
 
@@ -33,7 +35,7 @@ export async function GET(
 
   try {
     const { id } = await params;
-    const log = logger.child({ module: 'api/v1/notes/[id]', requestId, noteId: id });
+    const log = logger.child({ module: 'api/notes/[id]', requestId, noteId: id });
     const currentUser = await getCurrentUser();
     const owner = await getNoteOwner(currentUser);
 
@@ -41,12 +43,9 @@ export async function GET(
       where: { id },
     });
 
-    if (!note) {
-      return createErrorResponse('Note not found', 404, requestId);
-    }
-
-    if (!ownsNote(note, owner)) {
-      return createErrorResponse('Forbidden', 403, requestId);
+    // Someone else's note is reported exactly like a missing one, so ids reveal nothing.
+    if (!note || !ownsNote(note, owner)) {
+      return createErrorResponse(NOT_FOUND, 404, requestId);
     }
 
     if (note.isDraft && !currentUser) {
@@ -54,16 +53,13 @@ export async function GET(
     }
 
     return NextResponse.json({
-      note: {
-        ...note,
-        tags: safeParseTags(note.tags),
-      },
+      note: toNoteResponse(note),
     }, {
       headers: requestId ? { 'x-request-id': requestId } : undefined,
     });
   } catch (error) {
     logger.error('Error fetching note', error, { requestId });
-    return createErrorResponse('Internal server error', 500, requestId);
+    return unexpectedErrorResponse(error, 'Internal server error', requestId);
   }
 }
 
@@ -75,11 +71,12 @@ export async function PUT(
 
   try {
     const { id } = await params;
-    const log = logger.child({ module: 'api/v1/notes/[id]', requestId, noteId: id });
+    const log = logger.child({ module: 'api/notes/[id]', requestId, noteId: id });
     const currentUser = await getCurrentUser();
     const owner = await getNoteOwner(currentUser);
-    const body = await req.json();
-    const parsed = UpdateNoteSchema.safeParse(body);
+    const read = await readJsonObject(req, requestId);
+    if (!read.ok) return read.response;
+    const parsed = UpdateNoteSchema.safeParse(read.body);
     if (!parsed.success) {
       return createErrorResponse(parsed.error.issues[0].message, 400, requestId);
     }
@@ -87,12 +84,8 @@ export async function PUT(
 
     const txResult = await db.$transaction(async (tx) => {
       const existing = await tx.note.findUnique({ where: { id } });
-      if (!existing) {
-        return { error: 'Note not found', status: 404 } as const;
-      }
-
-      if (!ownsNote(existing, owner)) {
-        return { error: 'Forbidden', status: 403 } as const;
+      if (!existing || !ownsNote(existing, owner)) {
+        return { error: NOT_FOUND, status: 404 } as const;
       }
 
       if (existing.deletedAt) {
@@ -127,16 +120,13 @@ export async function PUT(
     log.info('Note updated', { isDraft: txResult.note.isDraft });
 
     return NextResponse.json({
-      note: {
-        ...txResult.note,
-        tags: tags ?? safeParseTags(txResult.note.tags),
-      },
+      note: toNoteResponse(txResult.note, tags),
     }, {
       headers: requestId ? { 'x-request-id': requestId } : undefined,
     });
   } catch (error) {
     logger.error('Error updating note', error, { requestId });
-    return createErrorResponse('Internal server error', 500, requestId);
+    return unexpectedErrorResponse(error, 'Internal server error', requestId);
   }
 }
 
@@ -148,12 +138,13 @@ export async function PATCH(
 
   try {
     const { id } = await params;
-    const log = logger.child({ module: 'api/v1/notes/[id]', requestId, noteId: id });
+    const log = logger.child({ module: 'api/notes/[id]', requestId, noteId: id });
     const currentUser = await getCurrentUser();
     const owner = await getNoteOwner(currentUser);
-    const body = await req.json();
+    const read = await readJsonObject(req, requestId);
+    if (!read.ok) return read.response;
 
-    const parsed = PatchNoteSchema.safeParse(body);
+    const parsed = PatchNoteSchema.safeParse(read.body);
     if (!parsed.success) {
       return createErrorResponse(parsed.error.issues[0].message, 400, requestId);
     }
@@ -161,12 +152,8 @@ export async function PATCH(
 
     const txResult = await db.$transaction(async (tx) => {
       const existing = await tx.note.findUnique({ where: { id } });
-      if (!existing) {
-        return { error: 'Note not found', status: 404 } as const;
-      }
-
-      if (!ownsNote(existing, owner)) {
-        return { error: 'Forbidden', status: 403 } as const;
+      if (!existing || !ownsNote(existing, owner)) {
+        return { error: NOT_FOUND, status: 404 } as const;
       }
 
       if ('restore' in change) {
@@ -201,16 +188,13 @@ export async function PATCH(
     log.info('Note status changed', change);
 
     return NextResponse.json({
-      note: {
-        ...txResult.note,
-        tags: safeParseTags(txResult.note.tags),
-      },
+      note: toNoteResponse(txResult.note),
     }, {
       headers: requestId ? { 'x-request-id': requestId } : undefined,
     });
   } catch (error) {
     logger.error('Error changing note status', error, { requestId });
-    return createErrorResponse('Internal server error', 500, requestId);
+    return unexpectedErrorResponse(error, 'Internal server error', requestId);
   }
 }
 
@@ -223,19 +207,15 @@ export async function DELETE(
 
   try {
     const { id } = await params;
-    const log = logger.child({ module: 'api/v1/notes/[id]', requestId, noteId: id });
+    const log = logger.child({ module: 'api/notes/[id]', requestId, noteId: id });
     const currentUser = await getCurrentUser();
     const owner = await getNoteOwner(currentUser);
     const permanent = new URL(req.url).searchParams.get('permanent') === 'true';
 
     const txResult = await db.$transaction(async (tx) => {
       const existing = await tx.note.findUnique({ where: { id } });
-      if (!existing) {
-        return { error: 'Note not found', status: 404 } as const;
-      }
-
-      if (!ownsNote(existing, owner)) {
-        return { error: 'Forbidden', status: 403 } as const;
+      if (!existing || !ownsNote(existing, owner)) {
+        return { error: NOT_FOUND, status: 404 } as const;
       }
 
       if (existing.isDraft && !currentUser) {
@@ -267,6 +247,6 @@ export async function DELETE(
     });
   } catch (error) {
     logger.error('Error deleting note', error, { requestId });
-    return createErrorResponse('Internal server error', 500, requestId);
+    return unexpectedErrorResponse(error, 'Internal server error', requestId);
   }
 }

@@ -1,8 +1,18 @@
 import { NextResponse } from 'next/server';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { db } from '@/lib/db';
 import { logger } from '@/lib/logger';
 
 export const dynamic = 'force-dynamic';
+
+/** Memory and environment details are only for monitoring that presents HEALTH_CHECK_TOKEN. */
+function canSeeDetails(request: Request): boolean {
+  const expected = process.env.HEALTH_CHECK_TOKEN;
+  const given = request.headers.get('authorization')?.match(/^Bearer (.+)$/)?.[1];
+  if (!expected || !given) return false;
+  const digest = (value: string) => createHash('sha256').update(value).digest();
+  return timingSafeEqual(digest(given), digest(expected));
+}
 
 export async function GET(request: Request) {
   const startTime = Date.now();
@@ -69,7 +79,7 @@ export async function GET(request: Request) {
 
   const httpStatus = healthData.status === 'ok' ? 200 : 503;
 
-  const response = NextResponse.json(healthData, {
+  const response = NextResponse.json(canSeeDetails(request) ? healthData : { status: healthData.status }, {
     status: httpStatus,
     headers: {
       'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',

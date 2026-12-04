@@ -41,11 +41,7 @@ export function useIdleSession(
       channel?.postMessage({ type: 'expired' });
       void (async () => {
         try {
-          const response = await fetch('/api/auth', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'logout' }),
-          });
+          const response = await fetch('/api/auth/session', { method: 'DELETE' });
           if (!response.ok) {
             console.error('Could not revoke the expired session:', response.status);
           }
@@ -74,11 +70,7 @@ export function useIdleSession(
 
       if (lastActivityAt - lastHeartbeatAt < 60_000) return;
       lastHeartbeatAt = lastActivityAt;
-      void fetch('/api/auth', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'session-activity' }),
-      }).then((response) => {
+      void fetch('/api/auth/session/activity', { method: 'POST' }).then((response) => {
         if (response.status === 401) {
           expireSession();
         } else if (!response.ok) {

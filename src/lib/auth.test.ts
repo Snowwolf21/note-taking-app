@@ -20,6 +20,7 @@ import {
   TOKEN_COOKIE_NAME,
   REFRESH_COOKIE_NAME,
 } from './session-constants';
+import { AuthUnavailableError } from './auth-errors';
 
 const mockCookieMap = new Map<string, string>();
 const mockCookies = {
@@ -204,6 +205,15 @@ describe('Auth Utilities & Security Audit Remediations', () => {
       expect(db.authSession.deleteMany).toHaveBeenCalledWith({
         where: { id: 'sess-expired-abs' },
       });
+    });
+
+    it('throws AuthUnavailableError instead of reporting signed out when the database fails', async () => {
+      const { db } = await import('@/lib/db');
+      const token = await signAccessToken({ userId: 'user-1', email: 'a@example.com', sessionId: 'sess-1' });
+      mockCookieMap.set(TOKEN_COOKIE_NAME, token);
+      vi.mocked(db.authSession.findUnique).mockRejectedValueOnce(new Error('database is locked'));
+
+      await expect(getCurrentUser()).rejects.toBeInstanceOf(AuthUnavailableError);
     });
 
     it('rejects when token is cryptographically valid but session was revoked server-side (missing in DB)', async () => {

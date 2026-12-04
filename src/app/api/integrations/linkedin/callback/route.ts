@@ -1,16 +1,15 @@
 import { timingSafeEqual } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
-import { getCurrentUser } from '@/lib/auth';
+import { checkSession } from '@/lib/session-user';
 import { db } from '@/lib/db';
 import {
   encryptAccessToken,
   getLinkedInConfig,
+  LINKEDIN_CALLBACK_PATH as CALLBACK_PATH,
+  LINKEDIN_STATE_COOKIE as STATE_COOKIE,
   LinkedInConfigurationError,
 } from '@/lib/linkedin';
-
-const STATE_COOKIE = 'linkedin_oauth_state';
-const CALLBACK_PATH = '/api/integrations/linkedin/callback';
 
 interface TokenResponse {
   access_token?: unknown;
@@ -77,7 +76,9 @@ export async function GET(request: Request) {
     return redirectToApp(config, 'invalid_state');
   }
 
-  const currentUser = await getCurrentUser();
+  const session = await checkSession();
+  if (!session.ok) return redirectToApp(config, 'unavailable');
+  const currentUser = session.user;
   if (!currentUser) {
     return redirectToApp(config, 'auth_required');
   }

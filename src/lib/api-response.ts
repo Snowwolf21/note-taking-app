@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { AuthUnavailableError } from '@/lib/auth-errors';
 
 /**
  * Standardized API error response helper.
@@ -30,6 +31,19 @@ export function createErrorResponse(
     status,
     headers,
   });
+}
+
+/**
+ * The response for an unexpected error. A session that could not be checked is a temporary outage (503),
+ * so the client can retry instead of treating the user as signed out.
+ */
+export function unexpectedErrorResponse(error: unknown, message: string, requestId?: string): NextResponse {
+  if (error instanceof AuthUnavailableError) {
+    const response = createErrorResponse('Could not check your session. Please try again.', 503, requestId);
+    response.headers.set('Retry-After', '5');
+    return response;
+  }
+  return createErrorResponse(message, 500, requestId);
 }
 
 /**

@@ -126,6 +126,7 @@ export function SettingsModal({
       account_in_use: `That ${label} account is already connected to another Inkwell account.`,
       no_eligible_accounts: `No eligible ${label} destinations were found for this account.`,
       connection_failed: `${label} could not complete the connection. Check app access and try again.`,
+      unavailable: `${label} could not be connected because Inkwell could not check your session. Please try again in a moment.`,
     };
     setSocialNotice(messages[result] ?? null);
   }, [oauthResult]);

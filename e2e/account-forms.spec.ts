@@ -4,10 +4,16 @@ import { test, expect } from './mock-api';
 const dialog = (page: Page) => page.getByRole('dialog');
 const openLogin = (page: Page) => page.goto('/notes?modal=auth&mode=login');
 
-async function answerAuth(page: Page, action: string, status: number, body: object) {
-  await page.route('**/api/auth', async (route) => {
-    const request = route.request();
-    if (request.method() !== 'POST' || request.postDataJSON().action !== action) return route.fallback();
+const ENDPOINTS = {
+  login: ['POST', '**/api/auth/session'],
+  'forgot-password': ['POST', '**/api/account/password-reset'],
+  'reset-password': ['POST', '**/api/account/password-reset/confirm'],
+} as const;
+
+async function answerAuth(page: Page, action: keyof typeof ENDPOINTS, status: number, body: object) {
+  const [method, url] = ENDPOINTS[action];
+  await page.route(url, async (route) => {
+    if (route.request().method() !== method) return route.fallback();
     return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
   });
 }
@@ -52,7 +58,7 @@ test.describe('Account forms', () => {
     await openLogin(page);
     await dialog(page).getByLabel('Email address').fill('me@example.com');
     await dialog(page).getByLabel('Password').fill('secret123');
-    await page.route('**/api/auth', (route) => route.abort());
+    await page.route('**/api/auth/session', (route) => route.abort());
     await dialog(page).getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(dialog(page).getByRole('alert')).toHaveText(/check your connection/i);
     await expect(dialog(page).getByLabel('Email address')).toHaveValue('me@example.com');

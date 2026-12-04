@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { AuthUnavailableError } from '@/lib/auth-errors';
 import { SignJWT, jwtVerify } from 'jose';
 import { randomBytes, randomUUID,  hash } from 'node:crypto';
 import { cookies } from 'next/headers';
@@ -435,7 +436,10 @@ async function renewCurrentUser(refreshToken: string): Promise<UserSession | nul
   }
 }
 
-/** Call from route handlers only: it may renew the session, which sets cookies. */
+/**
+ * Call from route handlers only: it may renew the session, which sets cookies.
+ * Returns null when no one is signed in, and throws AuthUnavailableError when that cannot be checked.
+ */
 export async function getCurrentUser(): Promise<UserSession | null> {
   try {
     const cookieStore = await cookies();
@@ -500,8 +504,8 @@ export async function getCurrentUser(): Promise<UserSession | null> {
 
     return toUserSession(session.user);
   } catch (error) {
-    logger.error('Error fetching current user', {error});
-    return null;
+    logger.error('Error fetching current user', { error });
+    throw new AuthUnavailableError({ cause: error });
   }
 }
 

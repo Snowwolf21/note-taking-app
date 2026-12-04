@@ -11,14 +11,14 @@ vi.mock('next/headers', () => ({ cookies: async () => ({ has: () => true, get: (
 
 let removeDatabase: () => void;
 let db: typeof import('@/lib/db')['db'];
-let list: typeof import('./route');
-let single: typeof import('./[id]/route');
+let list: typeof import('./collection');
+let single: typeof import('./item');
 
 beforeAll(async () => {
   removeDatabase = await createTestDatabase();
   ({ db } = await import('@/lib/db'));
-  list = await import('./route');
-  single = await import('./[id]/route');
+  list = await import('./collection');
+  single = await import('./item');
 });
 afterAll(async () => {
   await db.$disconnect();
@@ -26,12 +26,12 @@ afterAll(async () => {
 });
 
 const call = async (method: 'GET' | 'PUT' | 'PATCH' | 'DELETE', id: string, body?: unknown, query = '') => {
-  const request = new Request(`http://localhost/api/v1/notes/${id}${query}`, {
+  const request = new Request(`http://localhost/api/notes/${id}${query}`, {
     method, body: body ? JSON.stringify(body) : undefined,
   });
   return single[method](request, { params: Promise.resolve({ id }) });
 };
-const fetchList = async (query = '') => (await list.GET(new Request(`http://localhost/api/v1/notes${query}`))).json();
+const fetchList = async (query = '') => (await list.GET(new Request(`http://localhost/api/notes${query}`))).json();
 const ids = (data: { notes: { id: string }[] }) => data.notes.map((note) => note.id);
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000);
 
@@ -93,7 +93,8 @@ describe.each(['signed-in user', 'guest'])('trash for a %s', (kind) => {
   });
 
   it('refuses to touch somebody else’s trash', async () => {
-    expect((await call('PATCH', 'other', { restore: true })).status).toBe(403);
-    expect((await call('DELETE', 'other', undefined, '?permanent=true')).status).toBe(403);
+    expect((await call('PATCH', 'other', { restore: true })).status).toBe(404);
+    expect((await call('DELETE', 'other', undefined, '?permanent=true')).status).toBe(404);
+    expect(await db.note.findUnique({ where: { id: 'other' } })).toMatchObject({ deletedAt: expect.any(Date) });
   });
 });

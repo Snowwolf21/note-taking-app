@@ -107,7 +107,7 @@ test('the workspace has one main area and says which theme is selected', async (
 
 test('messages follow the theme', async ({ page, api: _api }) => {
   await page.addInitScript(() => localStorage.setItem('inkwell_color_theme', 'light'));
-  await page.route('**/api/auth', (route) => route.fulfill({ json: { user: null } }));
+  await page.route('**/api/auth/session', (route) => route.fulfill({ json: { user: null } }));
   await page.goto('/notes');
   await page.getByRole('button', { name: 'Move to trash' }).first().click({ force: true });
   const toast = page.getByRole('status').filter({ hasText: 'Moved to trash' });

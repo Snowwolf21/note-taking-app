@@ -1,4 +1,5 @@
 import { test as base, type Page } from '@playwright/test';
+import { notePreview } from '../src/lib/note-preview';
 
 export interface MockNote {
   id: string;
@@ -64,12 +65,12 @@ export class MockApi {
         route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
           .catch(() => undefined); // The page may have cancelled the request.
 
-      if (url.pathname === '/api/auth') {
-        if (method === 'POST') {
-          const { action } = request.postDataJSON();
-          if (action === 'login' || action === 'register') this.signedIn = true;
-          if (action === 'logout') this.signedIn = false;
-        }
+      if (url.pathname === '/api/auth/session/activity') return json({ success: true });
+      if (url.pathname === '/api/account/settings') return json({ success: true });
+      if (url.pathname === '/api/auth/session' || url.pathname === '/api/account') {
+        // Signing in or creating an account starts a session; DELETE ends it.
+        if (method === 'POST') this.signedIn = true;
+        if (method === 'DELETE') this.signedIn = false;
         return json({
           user: this.signedIn
             ? { id: 'u1', email: 'test@example.com', name: 'Test User', colorTheme: 'dark', fontTheme: 'sans' }
@@ -106,7 +107,8 @@ export class MockApi {
         };
         if (this.listDelayMs) await new Promise((resolve) => setTimeout(resolve, this.listDelayMs));
         return json({
-          notes,
+          // Like the real API, a list carries previews; the full text comes with the single note.
+          notes: notes.map(({ content, ...summary }) => ({ ...summary, preview: notePreview(content) })),
           counts,
           pagination: { total: notes.length, limit: 50, hasMore: false, nextCursor: null, page: 1 },
         });

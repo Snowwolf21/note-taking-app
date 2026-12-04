@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { test, expect } from './mock-api';
+import { test, expect, makeNote } from './mock-api';
 
 /** Which of the heavy libraries the page has downloaded so far. */
 function watchScripts(page: Page) {
@@ -40,4 +40,20 @@ test('a failed editor download can be retried without losing the note', async ({
   await page.unroute('**/_next/static/chunks/**');
   await page.getByRole('button', { name: 'Try again' }).click();
   await expect(page.getByRole('textbox', { name: 'Note content' })).toContainText('Hello world');
+});
+
+test('the list shows a preview and the editor opens the whole note', async ({ page, api }) => {
+  const ending = 'the last line of a long note';
+  api.notes.unshift(makeNote('long', 'Long note', `**Start** of the note. ${'More text. '.repeat(500)}${ending}`));
+  const listResponse = page.waitForResponse((response) => /\/api\/notes\?/.test(response.url()));
+  await page.goto('/notes');
+  const { notes } = await (await listResponse).json();
+  expect(notes[0]).not.toHaveProperty('content');
+
+  const item = page.locator('#note-item-long');
+  await expect(item).toContainText('Start of the note. More text.');
+  await expect(item).not.toContainText(ending);
+
+  await item.click();
+  await expect(page.getByRole('textbox', { name: 'Note content' })).toContainText(ending);
 });

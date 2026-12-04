@@ -3,6 +3,14 @@ import {
   createDecipheriv,
   randomBytes,
 } from 'node:crypto';
+import { NextResponse } from 'next/server';
+
+/**
+ * LinkedIn is the one provider with its own callback URL: it is the redirect URL registered in the LinkedIn app,
+ * so it cannot move to /api/social/linkedin/callback without changing that registration.
+ */
+export const LINKEDIN_CALLBACK_PATH = '/api/integrations/linkedin/callback';
+export const LINKEDIN_STATE_COOKIE = 'linkedin_oauth_state';
 
 export class LinkedInConfigurationError extends Error {
   constructor(message: string) {
@@ -48,7 +56,7 @@ export function getLinkedInConfig(): LinkedInConfig {
     callbackUrl.username ||
     callbackUrl.password ||
     callbackUrl.origin !== appUrl.origin ||
-    callbackUrl.pathname !== '/api/integrations/linkedin/callback' ||
+    callbackUrl.pathname !== LINKEDIN_CALLBACK_PATH ||
     callbackUrl.search ||
     callbackUrl.hash
   ) {
@@ -117,15 +125,25 @@ export function decryptAccessToken(encrypted: string): string {
   ]).toString('utf8');
 }
 
-export function isSameOriginRequest(request: Request): boolean {
-  const origin = request.headers.get('origin');
-  const appUrl = process.env.APP_URL;
-  if (!origin || !appUrl) return false;
+/** Sends the user to LinkedIn to connect their profile, remembering who asked in a short-lived cookie. */
+export function startLinkedInAuthorization(userId: string): NextResponse {
+  const config = getLinkedInConfig();
+  assertTokenEncryptionConfigured();
+  const state = randomBytes(32).toString('base64url');
+  const authorizeUrl = new URL('https://www.linkedin.com/oauth/v2/authorization');
+  authorizeUrl.searchParams.set('response_type', 'code');
+  authorizeUrl.searchParams.set('client_id', config.clientId);
+  authorizeUrl.searchParams.set('redirect_uri', config.redirectUri);
+  authorizeUrl.searchParams.set('state', state);
+  authorizeUrl.searchParams.set('scope', 'openid profile w_member_social');
 
-  try {
-    const configuredOrigin = new URL(appUrl).origin;
-    return new URL(origin).origin === configuredOrigin;
-  } catch {
-    return false;
-  }
+  const response = NextResponse.redirect(authorizeUrl);
+  response.cookies.set(LINKEDIN_STATE_COOKIE, `${state}:${userId}`, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: LINKEDIN_CALLBACK_PATH,
+    maxAge: 10 * 60,
+  });
+  return response;
 }

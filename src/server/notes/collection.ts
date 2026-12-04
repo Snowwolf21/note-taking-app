@@ -6,9 +6,10 @@ import { getCurrentUser } from '@/lib/auth';
 import { getNoteOwner, getNoteOwnerWhere } from '@/lib/note-ownership';
 import { INITIAL_DEMO_NOTES } from '@/lib/demo-notes';
 import { trashCutoff } from '@/lib/trash';
-import { safeParseTags } from '@/lib/utils';
+import { toNoteResponse, toNoteSummary } from '@/lib/note-response';
 import { logger } from '@/lib/logger';
-import { createErrorResponse } from '@/lib/api-response';
+import { createErrorResponse, unexpectedErrorResponse } from '@/lib/api-response';
+import { readJsonObject } from '@/lib/api-request';
 
 // ─── Zod Schemas ─────────────────────────────────────────────────────────────
 
@@ -26,7 +27,7 @@ const CreateNoteSchema = z.object({
 
 export async function GET(req: Request) {
   const requestId = req.headers.get('x-request-id') || undefined;
-  const log = logger.child({ module: 'api/v1/notes', requestId });
+  const log = logger.child({ module: 'api/notes', requestId });
 
   try {
     const currentUser = await getCurrentUser();
@@ -50,17 +51,15 @@ export async function GET(req: Request) {
     if (!currentUser && !cookieStore.has(guestSeededCookie)) {
       const existingCount = await db.note.count({ where: ownerWhere });
       if (existingCount === 0) {
-        for (const demoNote of INITIAL_DEMO_NOTES) {
-          await db.note.create({
-            data: {
-              ...owner,
-              title: demoNote.title,
-              content: demoNote.content,
-              tags: JSON.stringify(demoNote.tags),
-              isArchived: demoNote.isArchived,
-            },
-          });
-        }
+        await db.note.createMany({
+          data: INITIAL_DEMO_NOTES.map((demoNote) => ({
+            ...owner,
+            title: demoNote.title,
+            content: demoNote.content,
+            tags: JSON.stringify(demoNote.tags),
+            isArchived: demoNote.isArchived,
+          })),
+        });
       }
       cookieStore.set(guestSeededCookie, '1', {
         httpOnly: true,
@@ -71,11 +70,22 @@ export async function GET(req: Request) {
       });
     }
 
-    // There is no scheduler, so each visit clears out the owner's expired trash.
-    try {
-      await db.note.deleteMany({ where: { ...ownerWhere, deletedAt: { lt: trashCutoff() } } });
-    } catch (error) {
-      log.error('Could not remove expired trash', error);
+    // There is no scheduler, so a visit clears out the owner's expired trash. The same read gives the trash
+    // count, and the delete only runs when something has expired, so a list load is normally read-only.
+    const trashStats = await db.note.aggregate({
+      where: { ...ownerWhere, deletedAt: { not: null } },
+      _count: { _all: true },
+      _min: { deletedAt: true },
+    });
+    let trashCount = trashStats._count._all;
+    const cutoff = trashCutoff();
+    if (trashStats._min.deletedAt && trashStats._min.deletedAt < cutoff) {
+      try {
+        const purged = await db.note.deleteMany({ where: { ...ownerWhere, deletedAt: { lt: cutoff } } });
+        trashCount -= purged.count;
+      } catch (error) {
+        log.error('Could not remove expired trash', error);
+      }
     }
 
     // 2. Build database-level where clause for status, tags, and search query
@@ -119,11 +129,12 @@ export async function GET(req: Request) {
     const skip = isOffsetMode ? (page! - 1) * limit : (validCursor ? 1 : 0);
 
     // 4. Count aggregations and paginated notes fetch
-    const [allCount, archivedCount, draftsCount, trashCount, totalCount, rawNotes] = await Promise.all([
-      db.note.count({ where: { ...ownerWhere, deletedAt: null, isDraft: false, isArchived: false } }),
-      db.note.count({ where: { ...ownerWhere, deletedAt: null, isDraft: false, isArchived: true } }),
-      db.note.count({ where: { ...ownerWhere, deletedAt: null, isDraft: true } }),
-      db.note.count({ where: { ...ownerWhere, deletedAt: { not: null } } }),
+    const [liveGroups, totalCount, rawNotes] = await Promise.all([
+      db.note.groupBy({
+        by: ['isDraft', 'isArchived'],
+        where: { ...ownerWhere, deletedAt: null },
+        _count: { _all: true },
+      }),
       db.note.count({ where: whereClause }),
       db.note.findMany({
         where: whereClause,
@@ -137,17 +148,18 @@ export async function GET(req: Request) {
       }),
     ]);
 
+    const countWhere = (match: (group: { isDraft: boolean; isArchived: boolean }) => boolean) =>
+      liveGroups.filter(match).reduce((sum, group) => sum + group._count._all, 0);
+    const allCount = countWhere((group) => !group.isDraft && !group.isArchived);
+    const archivedCount = countWhere((group) => !group.isDraft && group.isArchived);
+    const draftsCount = countWhere((group) => group.isDraft);
+
     const hasMore = rawNotes.length > limit;
     const items = hasMore ? rawNotes.slice(0, limit) : rawNotes;
     const nextCursor = hasMore && items.length > 0 ? items[items.length - 1].id : null;
 
-    const formattedNotes = items.map((n) => ({
-      ...n,
-      tags: safeParseTags(n.tags),
-    }));
-
     return NextResponse.json({
-      notes: formattedNotes,
+      notes: items.map(toNoteSummary),
       pagination: {
         total: totalCount,
         limit,
@@ -159,20 +171,21 @@ export async function GET(req: Request) {
     });
   } catch (error) {
     log.error('Error fetching notes', error);
-    return createErrorResponse('Failed to fetch notes', 500, requestId);
+    return unexpectedErrorResponse(error, 'Failed to fetch notes', requestId);
   }
 }
 
 export async function POST(req: Request) {
   const requestId = req.headers.get('x-request-id') || undefined;
-  const log = logger.child({ module: 'api/v1/notes', requestId });
+  const log = logger.child({ module: 'api/notes', requestId });
 
   try {
     const currentUser = await getCurrentUser();
     const owner = await getNoteOwner(currentUser);
-    const body = await req.json();
+    const read = await readJsonObject(req, requestId);
+    if (!read.ok) return read.response;
 
-    const parsed = CreateNoteSchema.safeParse(body);
+    const parsed = CreateNoteSchema.safeParse(read.body);
     if (!parsed.success) {
       return createErrorResponse(parsed.error.issues[0].message, 400, requestId);
     }
@@ -195,15 +208,12 @@ export async function POST(req: Request) {
     log.info('Note created successfully', { noteId: note.id, isDraft });
 
     return NextResponse.json({
-      note: {
-        ...note,
-        tags,
-      },
+      note: toNoteResponse(note, tags),
     }, {
       headers: requestId ? { 'x-request-id': requestId } : undefined,
     });
   } catch (error) {
     log.error('Error creating note', error);
-    return createErrorResponse('Failed to create note', 500, requestId);
+    return unexpectedErrorResponse(error, 'Failed to create note', requestId);
   }
 }

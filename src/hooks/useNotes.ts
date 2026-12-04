@@ -2,7 +2,8 @@ import { useCallback, useMemo } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useAppStore } from '@/store/useAppStore';
 import type { NotesView } from '@/lib/note-url';
-import type { NoteItem } from '@/components/NoteList';
+import type { NoteItem, NoteSummary } from '@/components/NoteList';
+import { notePreview } from '@/lib/note-preview';
 import { toast } from '@/store/useToastStore';
 
 // ─── API helpers ─────────────────────────────────────────────────────────────
@@ -23,7 +24,7 @@ export interface NotePagination {
 }
 
 interface FetchNotesResponse {
-  notes: NoteItem[];
+  notes: NoteSummary[];
   counts: NoteCounts;
   pagination: NotePagination;
 }
@@ -49,7 +50,7 @@ async function fetchNotes(
     throw new Error(data.error || 'Failed to fetch notes');
   }
   return {
-    notes: (data.notes || []) as NoteItem[],
+    notes: (data.notes || []) as NoteSummary[],
     counts: (data.counts || { all: 0, archived: 0, drafts: 0, trash: 0 }) as NoteCounts,
     pagination: (data.pagination || {
       total: (data.notes || []).length,
@@ -178,15 +179,14 @@ export function useNotes({
   );
 
   // ── Selected note ─────────────────────────────────────────────────────────
-  // The list only holds loaded, filtered pages, so an open note may have to be fetched by itself.
-  const listedNote = notes.find((note) => note.id === selectedNoteId) ?? null;
+  // The list only carries previews, so the open note is always loaded by itself.
   const noteQuery = useQuery({
     queryKey: ['note', noteOwnerKey, selectedNoteId],
     queryFn: () => fetchNote(selectedNoteId!),
-    enabled: enabled && Boolean(selectedNoteId) && !isLoading && !listedNote,
+    enabled: enabled && Boolean(selectedNoteId),
     retry: (failures, queryError) => !(queryError instanceof NoteNotFoundError) && failures < 1,
   });
-  const selectedNote = listedNote ?? noteQuery.data ?? null;
+  const selectedNote = noteQuery.data ?? null;
 
   const rememberNote = useCallback(
     (note: NoteItem) => queryClient.setQueryData(['note', noteOwnerKey, note.id], note),
@@ -229,12 +229,12 @@ export function useNotes({
           ...old,
           pages: old.pages.map((page: any) => ({
             ...page,
-            notes: page.notes.map((n: NoteItem) =>
+            notes: page.notes.map((n: NoteSummary) =>
               n.id === payload.id
                 ? {
                     ...n,
                     title: payload.title,
-                    content: payload.content,
+                    preview: notePreview(payload.content),
                     tags: payload.tags,
                     isArchived: payload.isArchived ?? n.isArchived,
                     isDraft: payload.isDraft ?? n.isDraft,
@@ -266,8 +266,8 @@ export function useNotes({
     mutationFn: ({ id, isArchived }: { id: string; isArchived: boolean }) =>
       archiveNote(id, isArchived),
     onMutate: async ({ id, isArchived }) => {
-      const current = notes.find((note) => note.id === id);
-      if (current) rememberNote({ ...current, isArchived });
+      queryClient.setQueryData(['note', noteOwnerKey, id], (old: NoteItem | undefined) =>
+        old && { ...old, isArchived });
       await queryClient.cancelQueries({ queryKey: ['notes'] });
       const previousData = queryClient.getQueryData(queryKey);
 
@@ -277,7 +277,7 @@ export function useNotes({
           ...old,
           pages: old.pages.map((page: any) => ({
             ...page,
-            notes: page.notes.map((n: NoteItem) =>
+            notes: page.notes.map((n: NoteSummary) =>
               n.id === id ? { ...n, isArchived } : n
             ),
           })),
@@ -307,7 +307,7 @@ export function useNotes({
           ...old,
           pages: old.pages.map((page: any) => ({
             ...page,
-            notes: page.notes.filter((n: NoteItem) => n.id !== id),
+            notes: page.notes.filter((n: NoteSummary) => n.id !== id),
           })),
         };
       });
