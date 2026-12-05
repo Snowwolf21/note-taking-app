@@ -323,7 +323,7 @@ WCAG 2.1 Level AA requires full keyboard operability for all functionality. Scre
 
 ### Prerequisites
 
-- Node.js 22.18+ (the database scripts run TypeScript directly; CI uses Node 24)
+- Node.js 24 (the database scripts run TypeScript directly; CI and Vercel use Node 24)
 - npm 9+
 
 ### Installation
@@ -336,17 +336,17 @@ cd note-taking-app
 # 2. Install dependencies
 npm install
 
-# 3. Configure the database, secrets, and Redis connection in .env.local
-echo "JWT_SECRET=$(node -e "console.log(require('crypto').randomBytes(48).toString('hex'))")" > .env.local
-echo "REDIS_URL=redis://localhost:6379" >> .env.local
+# 3. Copy the settings template and fill in at least JWT_SECRET and API_SIGNING_SECRET
+cp .env.example .env.local
 
-# 4. Apply the SQL migrations to the configured database, then start Redis and the app
+# 4. Create or update the database (prisma/dev.db unless DATABASE_URL says otherwise), then start the app
+npm run db:migrate
 npm run dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000).
 
-The app starts in guest mode and seeds demo notes automatically on first load. Apply the initial migration and each feature migration in order to the configured database. Prisma Client does not create tables automatically; for a libSQL/Turso URL, apply the SQL using the database provider's SQL interface.
+The app starts in guest mode and seeds demo notes automatically on first load. `npm run db:migrate` applies the checked-in migrations to any libSQL database, a local file or a hosted Turso one, and records them where `prisma migrate` expects them.
 
 ### Environment Variables
 
@@ -401,6 +401,42 @@ Point `BACKUP_DIR` at another disk or synced storage: a backup on the same disk 
 ### Cleanup
 
 `npm run db:cleanup` removes rows nobody can use any more: refresh tokens and reset codes past their expiry, sessions past the 15-minute idle or 7-day absolute limit, and the notes of guests whose 30-day guest cookie has expired (their first note is over 31 days old). Account notes are never touched. Add `-- --dry-run` to see the counts without deleting anything.
+
+---
+
+## 🚢 Deployment
+
+The app is hosted on Vercel, connected to this GitHub repository: each push to `main` deploys production, and each other branch or pull request gets a preview deployment with its own address.
+
+### What protects a deploy
+
+| Step | Where | What it stops |
+|---|---|---|
+| CI (`.github/workflows/ci.yml`) | Every push and pull request | Installs strictly with `npm ci` (a stale lockfile or a dependency conflict fails here, not on Vercel), then typecheck, lint, unit tests, a backup and restore drill, the production build, and the browser tests against that build. |
+| Settings check (`npm run prebuild`) | Before every Vercel build | Stops a deploy that is missing a setting and lists what to add. It reads only Vercel's settings, never a local `.env.local`. |
+| Migrations | Before every **production** build | Brings the database up to date before the new code goes live. Preview builds never touch the database. |
+| Smoke test (`.github/workflows/deploy-check.yml`) | After every successful deploy | Checks the deployment from the outside: https with a valid certificate, `http://` redirecting to it, no redirect loops, no mixed content, and `/api/health` answering with its database. Run it yourself with `npm run smoke -- https://your-address`. |
+
+### One-time setup
+
+1. **Database:** create a Turso database. The deployed file system is read-only, so a SQLite file cannot work there. Its backups are Turso's point-in-time recovery; `npm run db:backup` is for local files only.
+2. **Vercel → Settings → Environment Variables**, for Production and for Preview: every setting `.env.example` marks as required in production. Give Preview its own database, so previews never change production data. On Vercel, `TRUSTED_PROXY_HOPS` is `1`.
+3. **Vercel → Settings → Domains:** add the public address and follow Vercel's DNS instructions. Set the same address as `APP_URL`, and as the repository variable `PRODUCTION_URL` (GitHub → Settings → Secrets and variables → Actions → Variables).
+4. **Vercel → Settings → Deployment Protection → Protection Bypass for Automation:** create a secret and save it in GitHub as the repository secret `VERCEL_AUTOMATION_BYPASS_SECRET`, so the smoke test can check protected previews.
+5. **GitHub → Settings → Branches:** protect `main`, requiring a pull request and the `Code Quality & Unit Tests` check. Then only code that passed CI reaches production.
+
+### Rolling back
+
+Vercel keeps every deployment. To return production to an earlier one:
+
+- **Dashboard:** Vercel → Deployments → the last good production deployment → ⋯ → **Instant Rollback**.
+- **Command line:** `npx vercel rollback <deployment-url>`, or `npx vercel rollback` for the previous one.
+
+Then run `npm run smoke -- $PRODUCTION_URL`. After a rollback, new pushes to `main` still build, but none goes live until you promote one (⋯ → **Promote**).
+
+A rollback brings back old code but keeps the current database. That is safe because migrations only add: `src/server/maintenance/migrations.test.ts` fails any migration that drops, retypes or requires a column the previous deploy relies on. The one exception is recorded there: never roll back past the first deploy that includes `20261015055001_add_refresh_token_rotation`, because older code cannot sign anyone in on that schema.
+
+Practise once after the first good deploy: deploy a harmless change, roll back to the deployment before it, run the smoke test, then promote the newest deployment again.
 
 ---
 
