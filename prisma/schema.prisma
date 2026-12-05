@@ -186,3 +186,21 @@ model EmailVerificationCode {
 
   @@index([expiresAt])
 }
+
+/// One call to a paid service (an email sent, a post published), for `npm run usage:report`. No link to User,
+/// so the history of what was spent outlives deleted accounts; it is removed after 400 days.
+model UsageEvent {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  /// resend, x, linkedin, threads, facebook
+  provider  String
+  /// What the call was for: verification, password-reset, security-notice, publish
+  feature   String
+  userId    String?
+  /// Billable units, such as emails or posts. Usually 1.
+  units     Int      @default(1)
+  ok        Boolean
+
+  @@index([createdAt])
+  @@index([provider, feature, createdAt])
+}

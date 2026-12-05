@@ -446,6 +446,47 @@ Practise once after the first good deploy: deploy a harmless change, roll back t
 
 ---
 
+## 💸 Costs and usage
+
+The app pays for email (Resend), posts to X, database reads and writes (Turso), Redis and hosting (Vercel). LinkedIn, Threads and Facebook have quotas but no charges.
+
+### Limits in the app
+
+| What | Limit |
+|---|---|
+| Emails to one address | 5 a day, all kinds together |
+| Requests that send email (sign-up, forgot password, resend code) | 20 a day per network address, plus 10 a minute each |
+| All email | `EMAIL_DAILY_BUDGET` a day (default 300); password-change notices always go out |
+| Note writes | 240 a minute per owner, 600 per network address; guests create 100 notes an hour per address and keep at most 200 |
+
+The limits need `REDIS_URL` in production to be shared between server instances.
+
+### What is being spent
+
+Every call that reaches a paid provider is recorded (table `UsageEvent`, kept 400 days) and logged as `event: paid_call`. To see calls, failures and cost by feature, and per account per month:
+
+```bash
+npm run usage:report                 # last 30 days, local database
+npm run usage:report -- --days 7
+DATABASE_URL=libsql://… DATABASE_AUTH_TOKEN=… USAGE_PRICE_RESEND=0.0004 npm run usage:report   # production
+```
+
+Set `USAGE_PRICE_<PROVIDER>` (US dollars per unit, from your plan) to turn counts into cost; the report lists any provider still unpriced.
+
+### Caps to set with each provider
+
+The app's limits stop abuse; only the providers can stop a bill. Menus change, so look for these in each provider's billing settings. Set them once, and note here what you set:
+
+| Provider | Where | Set |
+|---|---|---|
+| Vercel | Team settings → Billing → Spend Management (Pro plan) | A monthly amount, with alerts and pausing the project when it is reached |
+| Turso | Organization billing and usage settings | Alerts on rows read and written, and a spending limit |
+| Resend | Account usage and plan settings | A plan whose daily limit is above `EMAIL_DAILY_BUDGET`; watch bounce and complaint rates |
+| X | Developer portal, billing for the API | A credit or spending limit for the API |
+| Redis (Upstash or another host) | The database's budget or plan settings | A monthly budget |
+
+---
+
 ## 🗺️ Planned Upgrades
 
 | Upgrade | Impact |
