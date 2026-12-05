@@ -4,9 +4,13 @@
  * - In production, they go through Resend (RESEND_API_KEY); without it, sending fails with a clear error.
  */
 
+import { claimEmail, type EmailKind, type EmailRefusal } from '@/lib/email-budget';
+
 export interface SendEmailResult {
   success: boolean;
   error?: string;
+  /** Set when a sending limit stopped the email (see email-budget.ts); nothing reached the provider. */
+  refused?: EmailRefusal;
 }
 
 interface EmailMessage {
@@ -19,7 +23,19 @@ interface EmailMessage {
 const escapeHtml = (value: string) =>
   value.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 
-async function sendEmail(message: EmailMessage): Promise<SendEmailResult> {
+async function sendEmail(message: EmailMessage, kind: EmailKind): Promise<SendEmailResult> {
+  // Limits apply everywhere, so development and tests behave like production.
+  const refused = await claimEmail(message.to, kind);
+  if (refused) {
+    return {
+      success: false,
+      refused,
+      error: refused === 'recipient'
+        ? 'This address has received as many emails from Inkwell as it can today. Please try again tomorrow.'
+        : 'Email is temporarily unavailable. Please try again later.',
+    };
+  }
+
   if (process.env.NODE_ENV !== 'production') {
     console.info(`[Email] To ${message.to}: ${message.subject}\n${message.text}`);
     return { success: true };
@@ -65,7 +81,7 @@ export function sendPasswordResetEmail(email: string, code: string): Promise<Sen
     subject: 'Your Inkwell Password Reset Code',
     text: `Your password reset code is: ${code}\n\nThis code expires in 10 minutes. If you did not request this, please ignore this email.`,
     html: `<p>Your password reset code is: <strong>${code}</strong></p><p>This code expires in 10 minutes. If you did not request this, please ignore this email.</p>`,
-  });
+  }, 'password-reset');
 }
 
 /** Sends the 6-digit code that confirms the account owner receives mail at this address. */
@@ -75,7 +91,7 @@ export function sendEmailVerificationCode(email: string, code: string): Promise<
     subject: 'Confirm your Inkwell email address',
     text: `Your Inkwell verification code is: ${code}\n\nThis code expires in 30 minutes. If you did not create an Inkwell account, ignore this email.`,
     html: `<p>Your Inkwell verification code is: <strong>${code}</strong></p><p>This code expires in 30 minutes. If you did not create an Inkwell account, ignore this email.</p>`,
-  });
+  }, 'verification');
 }
 
 export type PasswordChangeReason = 'changed' | 'reset' | 'replaced-by-sign-in';
@@ -98,5 +114,5 @@ export function sendPasswordChangedEmail(
     subject: 'Your Inkwell password was changed',
     text: `${what} on ${when}.\n\n${action}`,
     html: `<p>${escapeHtml(what)} on ${escapeHtml(when)}.</p><p>${escapeHtml(action)}</p>`,
-  });
+  }, 'security-notice');
 }

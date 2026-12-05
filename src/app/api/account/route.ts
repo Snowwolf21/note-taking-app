@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { createAuthSession, hashPassword, setAuthCookies } from '@/lib/auth';
+import { EMAIL_LIMITS } from '@/lib/email-budget';
 import { apiRoute } from '@/lib/api-handler';
 import { newPasswordSchema } from '@/lib/password-policy';
 import { createErrorResponse } from '@/lib/api-response';
@@ -14,7 +15,8 @@ const RegisterSchema = z.object({
 });
 
 /** Creates an account and signs it in. Guest notes move into it; without any, it starts with the demo notes. */
-export const POST = apiRoute({ name: 'register', readBody: true, rateLimitPerMinute: 10 }, async ({ body, requestId, log }) => {
+// Each registration emails a code to an address of the caller's choosing, so it shares the daily email limit.
+export const POST = apiRoute({ name: 'register', readBody: true, rateLimitPerMinute: 10, dailyLimit: { bucket: 'email', limit: EMAIL_LIMITS.triggersPerAddressPerDay } }, async ({ body, requestId, log }) => {
   const parsed = RegisterSchema.safeParse(body);
   if (!parsed.success) return createErrorResponse(parsed.error.issues[0].message, 400, requestId);
   const { password, name } = parsed.data;

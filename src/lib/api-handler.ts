@@ -17,6 +17,8 @@ interface ApiRouteOptions {
   readBody?: boolean;
   /** Requests allowed per client IP per minute. */
   rateLimitPerMinute?: number;
+  /** Requests allowed per client IP per day, counted together for every route naming the same bucket. */
+  dailyLimit?: { bucket: string; limit: number };
 }
 
 /** Gives a route handler the same rate limiting, body parsing and error responses as every other route. */
@@ -34,6 +36,18 @@ export function apiRoute(options: ApiRouteOptions, run: (context: ApiContext) =>
           log.warn('Rate limit triggered');
           const response = createErrorResponse('Too many requests. Please wait a moment and try again.', 429, requestId);
           response.headers.set('Retry-After', '60');
+          return response;
+        }
+      }
+      if (options.dailyLimit) {
+        const allowed = await checkRateLimit(`${getClientIp(req)}:daily:${options.dailyLimit.bucket}`, {
+          limit: options.dailyLimit.limit,
+          windowMs: 24 * 60 * 60_000,
+        });
+        if (!allowed) {
+          log.warn('Daily limit triggered', { bucket: options.dailyLimit.bucket });
+          const response = createErrorResponse('Too many requests from this network today. Please try again tomorrow.', 429, requestId);
+          response.headers.set('Retry-After', String(24 * 60 * 60));
           return response;
         }
       }
