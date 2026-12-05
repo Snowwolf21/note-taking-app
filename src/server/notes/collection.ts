@@ -5,6 +5,7 @@ import { db } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
 import { getNoteOwner, getNoteOwnerWhere } from '@/lib/note-ownership';
 import { INITIAL_DEMO_NOTES } from '@/lib/demo-notes';
+import { GUEST_NOTE_CAP, limitNoteWrite, maySeedGuest } from './limits';
 import { trashCutoff } from '@/lib/trash';
 import { toNoteResponse, toNoteSummary } from '@/lib/note-response';
 import { logger } from '@/lib/logger';
@@ -50,7 +51,8 @@ export async function GET(req: Request) {
     const guestSeededCookie = 'inkwell_guest_seeded';
     if (!currentUser && !cookieStore.has(guestSeededCookie)) {
       const existingCount = await db.note.count({ where: ownerWhere });
-      if (existingCount === 0) {
+      // A script that drops its cookies is a new guest each time: past a limit per address, no sample notes.
+      if (existingCount === 0 && await maySeedGuest(req)) {
         await db.note.createMany({
           data: INITIAL_DEMO_NOTES.map((demoNote) => ({
             ...owner,
@@ -192,6 +194,12 @@ export async function POST(req: Request) {
     const { title, content, tags, isArchived, isDraft } = parsed.data;
     if (isDraft && !currentUser) {
       return createErrorResponse('Sign in to save drafts', 401, requestId);
+    }
+
+    const limited = await limitNoteWrite(req, owner, 'create', requestId);
+    if (limited) return limited;
+    if (!currentUser && await db.note.count({ where: getNoteOwnerWhere(owner) }) >= GUEST_NOTE_CAP) {
+      return createErrorResponse(`Guests can keep up to ${GUEST_NOTE_CAP} notes. Create a free account to keep more.`, 403, requestId);
     }
 
     const note = await db.note.create({

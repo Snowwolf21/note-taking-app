@@ -355,7 +355,7 @@ The app starts in guest mode and seeds demo notes automatically on first load. `
 | `JWT_SECRET` | ✅ Yes | Min 32-character random string for signing JWT tokens. **Never commit this to version control.** |
 | `DATABASE_URL` | Optional locally; required for a remote database | SQLite file URL or libSQL/Turso connection URL. When omitted, the app uses `prisma/dev.db`. |
 | `DATABASE_AUTH_TOKEN` | Required for authenticated remote libSQL/Turso databases | Authentication token for the configured database. |
-| `REDIS_URL` | ✅ Yes for rate-limited auth and LinkedIn publishing | Redis connection URL for the shared, atomic rate limiter (for example, `redis://localhost:6379`). Protected requests fail closed if Redis is unavailable. |
+| `REDIS_URL` | ✅ Yes in production, for rate limits on sign-in, notes and publishing | Redis connection URL for the shared, atomic rate limiter (for example, `redis://localhost:6379`). Without it each server instance counts on its own, so on Vercel the limits are far looser than they read. Protected requests fail closed if Redis is unavailable. |
 | `APP_URL` | Required for social publishing | Canonical app origin (for example, `https://notes.example.com`). |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Optional; required for Google sign-in | Google OAuth web application credentials; callback: `${APP_URL}/api/auth/oauth/google/callback`. |
 | `LINKEDIN_CLIENT_ID` | Required for LinkedIn | LinkedIn developer app client ID. |
