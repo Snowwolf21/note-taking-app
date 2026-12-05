@@ -416,6 +416,7 @@ The app is hosted on Vercel, connected to this GitHub repository: each push to `
 | Settings check (`npm run prebuild`) | Before every Vercel build | Stops a deploy that is missing a setting and lists what to add. It reads only Vercel's settings, never a local `.env.local`. |
 | Migrations | Before every **production** build | Brings the database up to date before the new code goes live. Preview builds never touch the database. |
 | Branch protection (`npm run repo:protect`) | Every merge to `main` | `main` accepts changes only through a pull request whose CI passed, from everyone including the owner, and refuses force pushes. The **Repo guard** workflow (`npm run repo:check`) turns red, daily and after each push, if that is ever switched off. |
+| Secret scanning | Every push, every CI run | GitHub refuses a push containing a known kind of credential. CI scans the full history for credential shapes and for hard-coded fallbacks such as `process.env.JWT_SECRET \|\| '…'`. The settings check refuses any signing secret ever published here (`src/server/deploy/published-secrets.ts`). |
 | Smoke test (`.github/workflows/deploy-check.yml`) | After every successful deploy | Checks the deployment from the outside: https with a valid certificate, `http://` redirecting to it, no redirect loops, no mixed content, and `/api/health` answering with its database. Run it yourself with `npm run smoke -- https://your-address`. |
 
 ### One-time setup
@@ -425,6 +426,7 @@ The app is hosted on Vercel, connected to this GitHub repository: each push to `
 3. **Vercel → Settings → Domains:** add the public address and follow Vercel's DNS instructions. Set the same address as `APP_URL`, and as the repository variable `PRODUCTION_URL` (GitHub → Settings → Secrets and variables → Actions → Variables).
 4. **Vercel → Settings → Deployment Protection → Protection Bypass for Automation:** create a secret and save it in GitHub as the repository secret `VERCEL_AUTOMATION_BYPASS_SECRET`, so the smoke test can check protected previews.
 5. **Protect `main`:** `gh auth login`, then `npm run repo:protect`. It requires a pull request and the `Code Quality & Unit Tests` check for everyone, turns on secret scanning with push protection, and confirms the result. Then only code that passed CI reaches production.
+6. **Signing secrets:** generate `JWT_SECRET` and `API_SIGNING_SECRET` fresh for each environment (`node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`), never reuse one from a file or a test. Changing `JWT_SECRET` signs everyone out once; that is the cost of retiring one that may have leaked.
 
 ### Rolling back
 
