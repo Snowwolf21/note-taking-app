@@ -306,6 +306,7 @@ input[type="checkbox"]:disabled {
 
 .rich-text-editor img {
   max-width: 100%;
+  height: auto;
 }
 
 .rich-text-editor table {

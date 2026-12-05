@@ -111,6 +111,11 @@ export const MarkdownPreview = memo(function MarkdownPreview({
             </code>
           ),
           hr: () => <hr className="my-6 border-(--border-color)" />,
+          // A note's images come from its Markdown, at sizes nobody knows ahead of time, so next/image cannot
+          // size them. They load as the reader scrolls to them and never overflow the page.
+          img: ({ src, alt, title }) => (
+            <img src={typeof src === 'string' ? src : undefined} alt={alt ?? ''} title={title} loading="lazy" decoding="async" className="inline max-w-full h-auto" />
+          ),
           a: ({ href, children }) => (
             <a
               href={href}

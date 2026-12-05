@@ -5,7 +5,6 @@ import Script from 'next/script';
 import { Providers } from './providers';
 import { ToastContainer } from '@/components/ui/ToastContainer';
 
-// @ts-ignore -- Next.js handles global CSS imports at build time.
 import './globals.css';
 
 const inter = Inter({
@@ -41,6 +40,9 @@ export default async function RootLayout({
   // The middleware's per-response nonce. Reading it makes every page render per request: a page built ahead of
   // time would carry no nonce, and the Content-Security-Policy would block all its scripts (e2e/security-headers
   // tests this on the production build). Next.js puts the nonce on its own scripts; the theme script gets it here.
+  // So no page, the landing page included, is cached at the CDN; only /_next/static is. This is a choice: Next's
+  // experimental `sri` option hashes the script files, but a static page still carries about ten inline scripts
+  // that change with every build, and a policy that let them run would let injected scripts run too.
   const nonce = (await headers()).get('x-nonce') ?? undefined;
   return (
     <html lang="en" className={`${inter.variable} ${lora.variable} ${firaCode.variable}`} suppressHydrationWarning>

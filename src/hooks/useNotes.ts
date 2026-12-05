@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
 import { useAppStore } from '@/store/useAppStore';
 import type { NotesView } from '@/lib/note-url';
 import type { NoteItem, NoteSummary } from '@/components/NoteList';
@@ -223,11 +223,11 @@ export function useNotes({
       await queryClient.cancelQueries({ queryKey: ['notes'] });
       const previousData = queryClient.getQueryData(queryKey);
 
-      queryClient.setQueriesData({ queryKey: ['notes'] }, (old: any) => {
+      queryClient.setQueriesData<InfiniteData<FetchNotesResponse>>({ queryKey: ['notes'] }, (old) => {
         if (!old?.pages) return old;
         return {
           ...old,
-          pages: old.pages.map((page: any) => ({
+          pages: old.pages.map((page) => ({
             ...page,
             notes: page.notes.map((n: NoteSummary) =>
               n.id === payload.id
@@ -271,11 +271,11 @@ export function useNotes({
       await queryClient.cancelQueries({ queryKey: ['notes'] });
       const previousData = queryClient.getQueryData(queryKey);
 
-      queryClient.setQueriesData({ queryKey: ['notes'] }, (old: any) => {
+      queryClient.setQueriesData<InfiniteData<FetchNotesResponse>>({ queryKey: ['notes'] }, (old) => {
         if (!old?.pages) return old;
         return {
           ...old,
-          pages: old.pages.map((page: any) => ({
+          pages: old.pages.map((page) => ({
             ...page,
             notes: page.notes.map((n: NoteSummary) =>
               n.id === id ? { ...n, isArchived } : n
@@ -301,11 +301,11 @@ export function useNotes({
       await queryClient.cancelQueries({ queryKey: ['notes'] });
       const previousData = queryClient.getQueryData(queryKey);
 
-      queryClient.setQueriesData({ queryKey: ['notes'] }, (old: any) => {
+      queryClient.setQueriesData<InfiniteData<FetchNotesResponse>>({ queryKey: ['notes'] }, (old) => {
         if (!old?.pages) return old;
         return {
           ...old,
-          pages: old.pages.map((page: any) => ({
+          pages: old.pages.map((page) => ({
             ...page,
             notes: page.notes.filter((n: NoteSummary) => n.id !== id),
           })),
