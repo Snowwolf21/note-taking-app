@@ -13,6 +13,7 @@ import {
 import { getLinkedInApiVersion } from '@/lib/linkedin';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { recordPaidCall } from '@/server/usage/record';
+import { PUBLISH_LIMITS } from '@/lib/social-limits';
 import { logger } from '@/lib/logger';
 import { createErrorResponse } from '@/lib/api-response';
 
@@ -272,17 +273,20 @@ export async function POST(request: Request) {
     return createErrorResponse('Sign in to publish to social networks.', 401, reqId);
   }
 
-  let allowed: boolean;
+  let refusedWindow: { limit: number; windowMs: number } | null = null;
   try {
-    allowed = await checkRateLimit(`social-publish:${user.id}`, { limit: 5, windowMs: 60_000 });
+    for (const [name, window] of [['minute', PUBLISH_LIMITS.perMinute], ['hour', PUBLISH_LIMITS.perHour]] as const) {
+      if (!(await checkRateLimit(`social-publish:${name}:${user.id}`, window))) { refusedWindow = window; break; }
+    }
   } catch (error) {
     log.error('Could not verify social publishing rate limit', error);
     return createErrorResponse('Publishing is unavailable because request protection could not be verified.', 503, reqId);
   }
-  if (!allowed) {
-    log.warn('Social publish rate limit triggered', { userId: user.id });
-    const res = createErrorResponse('Too many publish attempts. Try again in a minute.', 429, reqId);
-    res.headers.set('Retry-After', '60');
+  if (refusedWindow) {
+    log.warn('Social publish rate limit triggered', { userId: user.id, windowMs: refusedWindow.windowMs });
+    const hourly = refusedWindow.windowMs > 60_000;
+    const res = createErrorResponse(`Too many publish attempts. Try again in ${hourly ? 'an hour' : 'a minute'}.`, 429, reqId);
+    res.headers.set('Retry-After', String(refusedWindow.windowMs / 1000));
     return res;
   }
 
@@ -309,6 +313,18 @@ export async function POST(request: Request) {
     }
     if (accounts.length !== new Set(parsed.data.accountIds).size) {
       return NextResponse.json({ error: 'One or more selected social destinations are no longer connected.' }, { status: 409 });
+    }
+    // Counted from the posts themselves, so it holds across server instances and a refused request costs nothing.
+    // A repeated request (same requestId) only answers with what happened before: its posts are not new.
+    const [postedToday, alreadyAttempted] = await Promise.all([
+      db.socialPost.count({ where: { userId: user.id, createdAt: { gte: new Date(Date.now() - 24 * 60 * 60_000) } } }),
+      db.socialPost.count({ where: { userId: user.id, requestId: parsed.data.requestId } }),
+    ]);
+    if (postedToday + accounts.length - alreadyAttempted > PUBLISH_LIMITS.postsPerDay) {
+      const left = Math.max(0, PUBLISH_LIMITS.postsPerDay - postedToday);
+      const res = createErrorResponse(`You can publish ${PUBLISH_LIMITS.postsPerDay} posts a day; ${left} left today. Choose fewer accounts or try again tomorrow.`, 429, reqId);
+      res.headers.set('Retry-After', String(24 * 60 * 60));
+      return res;
     }
     const commentary = `${note.title.trim()}\n\n${markdownToPlainText(note.content)}`.trim();
     if (!note.title.trim() || !note.content.trim()) {

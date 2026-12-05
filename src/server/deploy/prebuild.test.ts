@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 const ROOT = path.resolve(import.meta.dirname, '../../..');
 const complete = {
   JWT_SECRET: 'j'.repeat(48), API_SIGNING_SECRET: 's'.repeat(48), DATABASE_AUTH_TOKEN: 'token',
-  APP_URL: 'https://notes.example.com', RESEND_API_KEY: 're_key', TRUSTED_PROXY_HOPS: '1',
+  APP_URL: 'https://notes.example.com', RESEND_API_KEY: 're_key', TRUSTED_PROXY_HOPS: '1', REDIS_URL: 'rediss://default:pw@cache.example.com:6379',
   // Nothing listens here, so any attempt to reach the database fails fast.
   DATABASE_URL: 'http://127.0.0.1:9',
 };
@@ -51,6 +51,8 @@ describe('the step before every build', () => {
     const { status, output } = prebuild({ VERCEL_ENV: 'production', ...complete });
     expect(status).toBe(1);
     expect(output).toContain('✗');
+    // The settings were complete: it is the database that stopped it.
+    expect(output).not.toMatch(/is not set|must be/);
   });
 });
 

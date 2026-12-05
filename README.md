@@ -355,7 +355,7 @@ The app starts in guest mode and seeds demo notes automatically on first load. `
 | `JWT_SECRET` | ✅ Yes | Min 32-character random string for signing JWT tokens. **Never commit this to version control.** |
 | `DATABASE_URL` | Optional locally; required for a remote database | SQLite file URL or libSQL/Turso connection URL. When omitted, the app uses `prisma/dev.db`. |
 | `DATABASE_AUTH_TOKEN` | Required for authenticated remote libSQL/Turso databases | Authentication token for the configured database. |
-| `REDIS_URL` | ✅ Yes in production, for rate limits on sign-in, notes and publishing | Redis connection URL for the shared, atomic rate limiter (for example, `redis://localhost:6379`). Without it each server instance counts on its own, so on Vercel the limits are far looser than they read. Protected requests fail closed if Redis is unavailable. |
+| `REDIS_URL` | ✅ Yes in production, for rate limits on sign-in, notes and publishing | Redis connection URL for the shared, atomic rate limiter (for example, `redis://localhost:6379`). Required for production deploys (the settings check refuses one without it); use a `rediss://` (TLS) address. Without it, or when Redis cannot be reached, each server instance counts on its own and the app logs an error. |
 | `EMAIL_DAILY_BUDGET` | Optional (default 300) | Most emails the app sends in a day, all kinds together; set it below your Resend plan's daily limit. Each address also receives at most 5 a day, and one network address can make at most 20 requests that send email a day. Password-change notices are never held back. |
 | `APP_URL` | Required for social publishing | Canonical app origin (for example, `https://notes.example.com`). |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Optional; required for Google sign-in | Google OAuth web application credentials; callback: `${APP_URL}/api/auth/oauth/google/callback`. |
@@ -458,8 +458,9 @@ The app pays for email (Resend), posts to X, database reads and writes (Turso), 
 | Requests that send email (sign-up, forgot password, resend code) | 20 a day per network address, plus 10 a minute each |
 | All email | `EMAIL_DAILY_BUDGET` a day (default 300); password-change notices always go out |
 | Note writes | 240 a minute per owner, 600 per network address; guests create 100 notes an hour per address and keep at most 200 |
+| Publishing | 5 requests a minute and 20 an hour per user; 50 posts a day per user, one per account published to |
 
-The limits need `REDIS_URL` in production to be shared between server instances.
+In production these are shared between server instances through `REDIS_URL` (a `rediss://` address), which the deploy settings check requires. The daily post limit is counted from the posts themselves, so it holds even without Redis.
 
 ### What is being spent
 

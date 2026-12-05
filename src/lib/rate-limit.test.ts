@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { checkRateLimit, getClientIp, UNKNOWN_CLIENT } from './rate-limit';
+import { checkRateLimit, clearMemoryRateLimits, getClientIp, UNKNOWN_CLIENT } from './rate-limit';
 
 describe('Rate Limiter Utilities', () => {
   describe('In-Memory Sliding Window Fallback', () => {
@@ -85,5 +85,19 @@ describe('Rate Limiter Utilities', () => {
       vi.stubEnv('TRUSTED_PROXY_HOPS', 'two');
       expect(getClientIp(request({ 'x-forwarded-for': '203.0.113.195' }))).toBe(UNKNOWN_CLIENT);
     });
+  });
+});
+
+describe('without Redis in production', () => {
+  it('says once, as an error, that limits are not shared between instances', async () => {
+    clearMemoryRateLimits();
+    vi.stubEnv('NODE_ENV', 'production');
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await checkRateLimit('a', { limit: 5, windowMs: 1000 });
+    await checkRateLimit('b', { limit: 5, windowMs: 1000 });
+    const logged = error.mock.calls.flat().join(' ');
+    expect(logged.match(/not shared between instances/g)).toHaveLength(1);
+    error.mockRestore();
+    vi.unstubAllEnvs();
   });
 });
