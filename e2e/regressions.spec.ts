@@ -44,6 +44,30 @@ test.describe('Trust: work is never lost or hidden', () => {
     await expect.poll(() => api.note('t')?.content).toContain('- [x] buy milk');
   });
 
+  test('a ticked checkbox shows a black tick that stands out in every theme', async ({ page, api }) => {
+    await openNote(page, 't');
+    const box = editor(page).getByRole('checkbox');
+    await box.click();
+    await expect.poll(() => api.note('t')?.content).toContain('- [x] buy milk'); // Saved, so the editor is settled.
+    await expect(box).toBeChecked();
+    for (const theme of ['dark', 'light', 'sepia', 'slate']) {
+      await page.evaluate((name) => { document.documentElement.dataset.theme = name; }, theme);
+      const style = await box.evaluate((element) => {
+        const computed = getComputedStyle(element);
+        return { image: computed.backgroundImage, fill: computed.backgroundColor };
+      });
+      expect(style.image, theme).toContain("stroke='%23000'");
+      // WCAG contrast of the black tick against the box's fill.
+      const channels = style.fill.match(/[\d.]+/g)!.map(Number);
+      const [r, g, b] = style.fill.startsWith('color(') ? channels : channels.map((value) => value / 255);
+      const linear = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+      const contrast = (0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b) + 0.05) / 0.05;
+      expect(contrast, `${theme}: tick contrast`).toBeGreaterThanOrEqual(4.5);
+      const area = (await box.boundingBox())!;
+      await page.screenshot({ path: `test-results/checkbox-${theme}.png`, clip: { x: area.x - 6, y: area.y - 6, width: 110, height: area.height + 12 } });
+    }
+  });
+
   test('a failed save is reported and recoverable after reload', async ({ page, api }) => {
     await openNote(page, 'a');
     api.failWrites = true;
@@ -243,6 +267,18 @@ test.describe('Visual details', () => {
       { position: 'outside', type: 'disc', task: false },
       { position: 'outside', type: 'none', task: true },
     ]);
+  });
+
+  test('preview shows a ticked task with the same black tick, at full strength', async ({ page, api }) => {
+    api.notes.push(makeNote('d', 'Done', '- [x] shipped'));
+    await openNote(page, 'd');
+    await page.getByRole('button', { name: 'Preview note' }).click();
+    const box = page.locator('[aria-label="Note Editor View"] li input[type=checkbox]');
+    await expect(box).toBeChecked();
+    const style = await box.evaluate((element) => ({ image: getComputedStyle(element).backgroundImage, opacity: getComputedStyle(element).opacity }));
+    expect(style).toEqual({ image: expect.stringContaining("stroke='%23000'"), opacity: '1' });
+    const area = (await box.boundingBox())!;
+    await page.screenshot({ path: 'test-results/checkbox-preview.png', clip: { x: area.x - 6, y: area.y - 6, width: 110, height: area.height + 12 } });
   });
 });
 
