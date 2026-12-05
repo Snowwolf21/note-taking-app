@@ -12,6 +12,7 @@ import {
 } from '@/lib/social';
 import { getLinkedInApiVersion } from '@/lib/linkedin';
 import { checkRateLimit } from '@/lib/rate-limit';
+import { recordPaidCall } from '@/server/usage/record';
 import { logger } from '@/lib/logger';
 import { createErrorResponse } from '@/lib/api-response';
 
@@ -61,7 +62,8 @@ async function publishToProvider(
     refreshTokenEncrypted: string | null;
     expiresAt: Date | null;
   },
-  commentary: string
+  commentary: string,
+  userId: string,
 ): Promise<string | null> {
   let accessToken = decryptAccessToken(account.accessTokenEncrypted);
   if (
@@ -219,6 +221,9 @@ async function publishToProvider(
     throw new Error('This social destination is not supported.');
   }
 
+  // The provider has answered: this is the call that counts against its quota or bill. Checks that fail
+  // before it (length limits, missing settings) never reach the provider and are not recorded.
+  await recordPaidCall({ provider, feature: 'publish', userId, ok: response.ok });
   if (!response.ok) return readProviderFailure(response, provider);
   if (provider === 'LINKEDIN') return response.headers.get('x-restli-id');
   let result: ProviderPostResponse;
@@ -364,7 +369,7 @@ export async function POST(request: Request) {
       }
 
       try {
-        const postId = await publishToProvider(account.provider, account, commentary);
+        const postId = await publishToProvider(account.provider, account, commentary, user.id);
         await db.socialPost.update({
           where: { id: attempt.id },
           data: { status: 'PUBLISHED', providerPostId: postId },

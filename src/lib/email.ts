@@ -5,6 +5,7 @@
  */
 
 import { claimEmail, type EmailKind, type EmailRefusal } from '@/lib/email-budget';
+import { recordPaidCall } from '@/server/usage/record';
 
 export interface SendEmailResult {
   success: boolean;
@@ -63,12 +64,14 @@ async function sendEmail(message: EmailMessage, kind: EmailKind): Promise<SendEm
       }),
       signal: AbortSignal.timeout(10_000),
     });
+    await recordPaidCall({ provider: 'resend', feature: kind, ok: response.ok });
     if (!response.ok) {
       console.error('[Email] Resend dispatch failed:', response.status, await response.text());
       return { success: false, error: 'Failed to dispatch email via provider.' };
     }
     return { success: true };
   } catch (error) {
+    await recordPaidCall({ provider: 'resend', feature: kind, ok: false });
     console.error('[Email] Error sending email:', error);
     return { success: false, error: 'Network error communicating with email provider.' };
   }

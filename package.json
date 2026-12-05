@@ -22,7 +22,8 @@
     "db:backup": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/db-backup.mts",
     "db:restore-drill": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/db-restore-drill.mts",
     "db:restore": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/db-restore.mts",
-    "db:cleanup": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/db-cleanup.mts"
+    "db:cleanup": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/db-cleanup.mts",
+    "usage:report": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/usage-report.mts"
   },
   "dependencies": {
     "@libsql/client": "^0.17.4",
