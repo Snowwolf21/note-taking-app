@@ -26,7 +26,9 @@ export function createEditorExtensions(): Extensions {
     TaskList,
     TaskItem.configure({ nested: true }),
     TableKit,
-    Image.configure({ inline: true }),
+    // Images further down a long note are fetched only as the reader scrolls to them, and decoding one
+    // never holds up typing.
+    Image.configure({ inline: true, HTMLAttributes: { loading: 'lazy', decoding: 'async' } }),
     // TipTap types this option as marked's global function but only uses the instance API.
     Markdown.configure({ marked: createMarkdownParser() as unknown as typeof import('marked').marked }),
   ];
