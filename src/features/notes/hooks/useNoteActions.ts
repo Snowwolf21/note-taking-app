@@ -137,10 +137,11 @@ export function useNoteActions({
       return; // The mutation has already rolled back and told the user.
     }
     clearDraftBackup(noteToDeleteId);
+    if (!user) deleteGuestSavedNote(noteToDeleteId);
     setNoteToDeleteId(null);
     onNoteDeleted(noteToDeleteId);
     toast.info('Note deleted forever');
-  }, [deleteNote, noteToDeleteId, onNoteDeleted, setNoteToDeleteId]);
+  }, [deleteNote, noteToDeleteId, onNoteDeleted, setNoteToDeleteId, user]);
 
   const handleLogout = useCallback(async () => {
     setLogoutError(null);

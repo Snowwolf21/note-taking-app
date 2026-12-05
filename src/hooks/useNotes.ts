@@ -320,10 +320,12 @@ export function useNotes({
       }
       toast.error('Could not delete note');
     },
-    onSuccess: (_result, { id }) => {
+    onSuccess: (_result, { id, permanent }) => {
+      const noteKey = ['note', noteOwnerKey, id];
+      // A note deleted forever no longer exists, so nothing may keep its id.
+      if (permanent) queryClient.removeQueries({ queryKey: noteKey, exact: true });
       // A cached copy must not open in the editor as if the note were still there.
-      queryClient.setQueryData(['note', noteOwnerKey, id], (old: NoteItem | undefined) =>
-        old && { ...old, deletedAt: new Date().toISOString() });
+      else queryClient.setQueryData(noteKey, (old: NoteItem | undefined) => old && { ...old, deletedAt: new Date().toISOString() });
     },
     onSettled: invalidate,
   });
