@@ -26,6 +26,19 @@ describe('Guest Notes Utility (Local-First Onboarding)', () => {
     });
   });
 
+  it('gives every new note a unique UUID, even when created in the same millisecond', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    try {
+      const notes = Array.from({ length: 50 }, (_, i) => saveGuestSavedNote({ title: `Note ${i}`, content: '', tags: [], isArchived: false }));
+      for (const note of notes) expect(note.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      expect(new Set(notes.map((note) => note.id)).size).toBe(50);
+      expect(getGuestSavedNotes()).toHaveLength(50);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it('starts with an empty guest note list', () => {
     expect(getGuestSavedNotes()).toEqual([]);
   });

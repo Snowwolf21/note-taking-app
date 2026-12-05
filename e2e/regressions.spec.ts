@@ -103,6 +103,28 @@ test.describe('Trust: work is never lost or hidden', () => {
     await expect.poll(() => api.note('a')).toBeUndefined();
   });
 
+  test('a note deleted forever leaves nothing behind that can reopen it', async ({ page, api }) => {
+    api.note('a')!.deletedAt = new Date().toISOString();
+    await page.goto('/trash/a');
+    await page.getByLabel('Deleted note').getByRole('button', { name: 'Delete forever' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete forever' }).click();
+    await expect(page).toHaveURL(/\/trash$/);
+
+    // The server answers slowly, so anything shown at first comes from what the browser kept.
+    await page.route(/\/api\/(v2\/)?notes\/a$/, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await route.fallback();
+    });
+    await page.evaluate(() => {
+      history.pushState(null, '', '/trash/a');
+      dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await page.waitForTimeout(500);
+    await expect(page.getByLabel('Deleted note')).toHaveCount(0);
+    await expect(page.getByText('First note')).toHaveCount(0);
+    await expect(page.getByText(/couldn.t find this note/i)).toBeVisible();
+  });
+
   test('an old link to a deleted note does not open it for editing', async ({ page, api }) => {
     api.note('a')!.deletedAt = new Date().toISOString();
     await page.goto('/notes/a');
