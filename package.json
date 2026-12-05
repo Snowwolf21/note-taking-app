@@ -16,6 +16,8 @@
     "test:e2e": "playwright test",
     "postinstall": "prisma generate",
     "smoke": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/smoke.mts",
+    "repo:check": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/repo-guard.mts",
+    "repo:protect": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/repo-protect.mts",
     "db:migrate": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/db-migrate.mts",
     "db:backup": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/db-backup.mts",
     "db:restore-drill": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/db-restore-drill.mts",
