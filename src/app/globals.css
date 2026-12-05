@@ -11,6 +11,8 @@
     --text-muted: #a3b1c6;
     --border-color: #334155;
     --primary: #22c3de;
+    /* A ticked checkbox: its black tick needs a light fill. */
+    --checkbox-fill: var(--primary);
     --primary-hover: #06b6d4;
     --primary-contrast: #0f172a;
     --accent: #8b5cf6;
@@ -39,6 +41,7 @@
     --text-muted: #526077;
     --border-color: #e2e8f0;
     --primary: #075985;
+    --checkbox-fill: color-mix(in srgb, var(--primary) 35%, white);
     --primary-hover: #0c4a6e;
     --primary-contrast: #ffffff;
     --accent: #7c3aed;
@@ -57,6 +60,7 @@
     --text-muted: #78350f;
     --border-color: #d6cebe;
     --primary: #9a3412;
+    --checkbox-fill: color-mix(in srgb, var(--primary) 35%, white);
     --primary-hover: #7c2d12;
     --primary-contrast: #ffffff;
     --accent: #b45309;
@@ -75,6 +79,7 @@
     --text-muted: #a3b1c4;
     --border-color: #313c50;
     --primary: #7db5fc;
+    --checkbox-fill: var(--primary);
     --primary-hover: #60a5fa;
     --primary-contrast: #0f172a;
     --accent: #6366f1;
@@ -119,6 +124,42 @@ button {
 }
 
 /* Focus Ring Utility */
+/* Every checkbox in the app: a ticked one shows a black tick on --checkbox-fill, in every theme. */
+input[type="checkbox"] {
+  appearance: none;
+  flex-shrink: 0;
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  border: 2px solid var(--primary);
+  border-radius: 0.3rem;
+  background: var(--bg-card) center / 100% no-repeat;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+input[type="checkbox"]:checked {
+  background-color: var(--checkbox-fill);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23000' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* Read-only, like the ones in the Markdown preview: same look, so a tick stays black. */
+input[type="checkbox"]:disabled {
+  cursor: default;
+}
+
+/* High-contrast modes draw their own controls. */
+@media (forced-colors: active) {
+  input[type="checkbox"] {
+    appearance: auto;
+  }
+}
+
 .focus-ring {
   @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--primary) focus-visible:ring-offset-2 focus-visible:ring-offset-(--bg-main);
 }
@@ -377,7 +418,6 @@ button {
   width: 1.125rem;
   height: 1.125rem;
   margin-top: 0.35rem;
-  accent-color: var(--primary);
   cursor: pointer;
 }
 
