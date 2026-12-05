@@ -23,9 +23,12 @@ const CREDENTIAL_SHAPES: [string, RegExp][] = [
   ['a Slack token', /\bxox[abpr]-[A-Za-z0-9-]{10,}/],
 ];
 
-/** Every quoted value given to a signing secret in a tracked file: CI placeholders, test settings, fallbacks. */
+/**
+ * Every value given to a signing secret in a tracked file: CI placeholders, test settings, fallbacks. Only values
+ * of 32 characters or more matter, because the deploy check refuses anything shorter whether published or not.
+ */
 function signingSecretLiterals(text: string): string[] {
-  const assignment = /(?:JWT_SECRET|API_SIGNING_SECRET)\w*\s*(?:\|\||\?\?|=|:)\s*(['"`]?)([^'"`\s,;)]{8,})\1/g;
+  const assignment = /(?:JWT_SECRET|API_SIGNING_SECRET)\w*\s*(?:\|\||\?\?|=|:)\s*(['"`]?)([^'"`\s,;)]{32,})\1/g;
   return [...text.matchAll(assignment)].map(m => m[2]).filter(v => !/^(process\.|\$|\{|env\.)/.test(v));
 }
 
