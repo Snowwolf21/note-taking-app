@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { Inter, Lora, Fira_Code } from 'next/font/google';
+import { headers } from 'next/headers';
 import Script from 'next/script';
 import { Providers } from './providers';
 import { ToastContainer } from '@/components/ui/ToastContainer';
@@ -34,13 +35,17 @@ export const metadata: Metadata = {
     'A private notebook that publishes to LinkedIn, X, Threads and Facebook Pages from the same page.',
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
+  // The middleware's per-response nonce. Reading it makes every page render per request: a page built ahead of
+  // time would carry no nonce, and the Content-Security-Policy would block all its scripts (e2e/security-headers
+  // tests this on the production build). Next.js puts the nonce on its own scripts; the theme script gets it here.
+  const nonce = (await headers()).get('x-nonce') ?? undefined;
   return (
     <html lang="en" className={`${inter.variable} ${lora.variable} ${firaCode.variable}`} suppressHydrationWarning>
       <head>
-        <Script id="theme-preference" strategy="beforeInteractive">
+        <Script id="theme-preference" strategy="beforeInteractive" nonce={nonce}>
           {`(() => {
             try {
               const colorTheme = localStorage.getItem('inkwell_color_theme');
