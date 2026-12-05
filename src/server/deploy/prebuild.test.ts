@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -36,6 +36,15 @@ describe('the step before every build', () => {
     const { status, output } = prebuild({ VERCEL_ENV: 'preview', ...complete });
     expect(output).toContain('Deploy settings are complete');
     expect(status).toBe(0);
+  });
+
+  it('stops a Vercel build that signs sessions with a secret published in this repo, before touching the database', () => {
+    // The placeholder CI builds with: public, so anyone could forge sign-ins on a deploy that used it.
+    const published = /JWT_SECRET: (\S+)/.exec(readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf8'))![1];
+    const { status, output } = prebuild({ VERCEL_ENV: 'production', ...complete, JWT_SECRET: published });
+    expect(status).toBe(1);
+    expect(output).toContain('JWT_SECRET is a value published in this repository');
+    expect(output).not.toContain(published);
   });
 
   it('stops a production build when the database cannot be brought up to date', () => {

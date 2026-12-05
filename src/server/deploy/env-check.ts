@@ -3,6 +3,8 @@
  * setting stops the deploy with a list of what to add instead of failing somewhere inside `next build`, or
  * worse, after it is live. Only names and rules are reported, never values.
  */
+import { isPublishedSecret } from './published-secrets.ts';
+
 type Env = Record<string, string | undefined>;
 
 const OPTIONAL_PAIRS: [string, string][] = [
@@ -21,6 +23,7 @@ export function deployEnvProblems(env: Env): string[] {
   for (const name of ['JWT_SECRET', 'API_SIGNING_SECRET']) {
     if (!has(name)) problems.push(`${name} is not set: generate one with  node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`);
     else if (env[name]!.length < 32) problems.push(`${name} is shorter than 32 characters.`);
+    else if (isPublishedSecret(env[name]!)) problems.push(`${name} is a value published in this repository, so anyone could forge sign-ins with it: generate a new one.`);
   }
 
   const databaseUrl = env.DATABASE_URL?.trim() ?? '';
