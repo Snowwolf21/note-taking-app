@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
-import { getNoteOwner, ownsNote } from '@/lib/note-ownership';
+import { getNoteOwner, ownedNoteWhere } from '@/lib/note-ownership';
 import { toNoteResponse } from '@/lib/note-response';
 import { logger } from '@/lib/logger';
 import { createErrorResponse, unexpectedErrorResponse } from '@/lib/api-response';
@@ -39,12 +39,10 @@ export async function GET(
     const currentUser = await getCurrentUser();
     const owner = await getNoteOwner(currentUser);
 
-    const note = await db.note.findUnique({
-      where: { id },
-    });
+    const note = await db.note.findFirst({ where: ownedNoteWhere(id, owner) });
 
     // Someone else's note is reported exactly like a missing one, so ids reveal nothing.
-    if (!note || !ownsNote(note, owner)) {
+    if (!note) {
       return createErrorResponse(NOT_FOUND, 404, requestId);
     }
 
@@ -83,8 +81,8 @@ export async function PUT(
     const { title, content, tags, isArchived, isDraft } = parsed.data;
 
     const txResult = await db.$transaction(async (tx) => {
-      const existing = await tx.note.findUnique({ where: { id } });
-      if (!existing || !ownsNote(existing, owner)) {
+      const existing = await tx.note.findFirst({ where: ownedNoteWhere(id, owner) });
+      if (!existing) {
         return { error: NOT_FOUND, status: 404 } as const;
       }
 
@@ -100,7 +98,7 @@ export async function PUT(
       const nextContent = content ?? existing.content;
       const nextIsDraft = isDraft ?? existing.isDraft;
       const note = await tx.note.update({
-        where: { id },
+        where: ownedNoteWhere(id, owner),
         data: {
           title: nextTitle.trim(),
           content: nextContent.trim(),
@@ -151,14 +149,14 @@ export async function PATCH(
     const change = parsed.data;
 
     const txResult = await db.$transaction(async (tx) => {
-      const existing = await tx.note.findUnique({ where: { id } });
-      if (!existing || !ownsNote(existing, owner)) {
+      const existing = await tx.note.findFirst({ where: ownedNoteWhere(id, owner) });
+      if (!existing) {
         return { error: NOT_FOUND, status: 404 } as const;
       }
 
       if ('restore' in change) {
         const note = await tx.note.update({
-          where: { id },
+          where: ownedNoteWhere(id, owner),
           // Keep the last edit date, so the note returns to its old place in the list.
           data: { deletedAt: null, updatedAt: existing.updatedAt },
         });
@@ -174,7 +172,7 @@ export async function PATCH(
       }
 
       const note = await tx.note.update({
-        where: { id },
+        where: ownedNoteWhere(id, owner),
         data: { isArchived: change.isArchived },
       });
 
@@ -213,8 +211,8 @@ export async function DELETE(
     const permanent = new URL(req.url).searchParams.get('permanent') === 'true';
 
     const txResult = await db.$transaction(async (tx) => {
-      const existing = await tx.note.findUnique({ where: { id } });
-      if (!existing || !ownsNote(existing, owner)) {
+      const existing = await tx.note.findFirst({ where: ownedNoteWhere(id, owner) });
+      if (!existing) {
         return { error: NOT_FOUND, status: 404 } as const;
       }
 
@@ -226,10 +224,10 @@ export async function DELETE(
         if (!existing.deletedAt) {
           return { error: 'Move the note to the trash first', status: 409 } as const;
         }
-        await tx.note.delete({ where: { id } });
+        await tx.note.delete({ where: ownedNoteWhere(id, owner) });
       } else if (!existing.deletedAt) {
         await tx.note.update({
-          where: { id },
+          where: ownedNoteWhere(id, owner),
           data: { deletedAt: new Date(), updatedAt: existing.updatedAt },
         });
       }

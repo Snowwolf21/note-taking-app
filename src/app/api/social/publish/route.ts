@@ -294,12 +294,12 @@ export async function POST(request: Request) {
 
   try {
     const [note, accounts] = await Promise.all([
-      db.note.findUnique({ where: { id: parsed.data.noteId } }),
+      db.note.findFirst({ where: { id: parsed.data.noteId, userId: user.id, deletedAt: null } }),
       db.socialAccount.findMany({
         where: { userId: user.id, id: { in: parsed.data.accountIds } },
       }),
     ]);
-    if (!note || note.userId !== user.id || note.deletedAt) {
+    if (!note) {
       return NextResponse.json({ error: 'Note not found.' }, { status: 404 });
     }
     if (accounts.length !== new Set(parsed.data.accountIds).size) {
