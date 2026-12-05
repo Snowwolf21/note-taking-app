@@ -13,6 +13,23 @@ const complete = {
   TRUSTED_PROXY_HOPS: '1',
 };
 
+describe('rate limits in production', () => {
+  const production = { ...complete, VERCEL_ENV: 'production' };
+
+  it('need a shared Redis, or every server instance counts on its own', () => {
+    expect(deployEnvProblems(production)).toEqual([expect.stringContaining('REDIS_URL is not set')]);
+  });
+
+  it('need an encrypted connection to it', () => {
+    expect(deployEnvProblems({ ...production, REDIS_URL: 'redis://default:pw@cache.example.com:6379' })).toEqual([expect.stringContaining('rediss://')]);
+    expect(deployEnvProblems({ ...production, REDIS_URL: 'rediss://default:pw@cache.example.com:6379' })).toEqual([]);
+  });
+
+  it('are not required of previews', () => {
+    expect(deployEnvProblems({ ...complete, VERCEL_ENV: 'preview' })).toEqual([]);
+  });
+});
+
 describe('the deploy environment check', () => {
   it('accepts a complete production setup', () => {
     expect(deployEnvProblems(complete)).toEqual([]);

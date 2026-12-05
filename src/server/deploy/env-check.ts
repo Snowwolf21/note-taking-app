@@ -38,6 +38,13 @@ export function deployEnvProblems(env: Env): string[] {
 
   require('RESEND_API_KEY', 'password reset and verification emails cannot be sent without it.');
 
+  // Production runs several instances; without a shared store each counts on its own and every limit multiplies.
+  if (env.VERCEL_ENV === 'production') {
+    const redis = env.REDIS_URL?.trim() ?? '';
+    if (!redis) problems.push('REDIS_URL is not set: rate limits (sign-in, email, notes, publishing) are only shared between server instances through Redis.');
+    else if (!redis.startsWith('rediss://')) problems.push('REDIS_URL must be a rediss:// (TLS) address: the connection crosses the internet.');
+  }
+
   const hops = Number(env.TRUSTED_PROXY_HOPS);
   if (!Number.isSafeInteger(hops) || hops < 1) problems.push('TRUSTED_PROXY_HOPS must be 1 or more (1 on Vercel), or every visitor shares one rate limit.');
 

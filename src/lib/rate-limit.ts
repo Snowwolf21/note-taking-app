@@ -58,10 +58,12 @@ interface MemoryRateLimitBucket {
 const memoryStore = new Map<string, MemoryRateLimitBucket>();
 
 /** Forgets every in-memory count, so each test starts with fresh limits. */
+let hasLoggedRedisNotice = false;
+/** Forgets every in-memory count and the one-time Redis notice. For tests. */
 export function clearMemoryRateLimits() {
   memoryStore.clear();
+  hasLoggedRedisNotice = false;
 }
-let hasLoggedRedisNotice = false;
 
 function checkMemoryRateLimit(key: string, limit: number, windowMs: number, peek = false): boolean {
   const now = Date.now();
@@ -137,9 +139,14 @@ export async function checkRateLimit(key: string, opts: RateLimitOptions): Promi
 
   // If Redis is not available, use the robust in-memory sliding-window limiter
   if (!client) {
-    if (!hasLoggedRedisNotice && process.env.NODE_ENV !== 'production') {
-      logger.info('REDIS_URL not set; using in-memory sliding-window limiter', { module: 'rate-limit' });
+    if (!hasLoggedRedisNotice) {
       hasLoggedRedisNotice = true;
+      if (process.env.NODE_ENV === 'production') {
+        // Each server instance would count on its own, so every limit is multiplied by the number running.
+        logger.error('Rate limits are not shared between instances: Redis is not configured or cannot be reached', undefined, { module: 'rate-limit', redisConfigured: Boolean(redisUrl) });
+      } else {
+        logger.info('REDIS_URL not set; using in-memory sliding-window limiter', { module: 'rate-limit' });
+      }
     }
     return checkMemoryRateLimit(key, opts.limit, opts.windowMs, opts.peek);
   }
