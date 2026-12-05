@@ -130,7 +130,7 @@ describe('a new note', () => {
 
 describe('the source', () => {
   it('has no note query that leaves out the owner', () => {
-    // Every query on notes names its owner (ownedNoteWhere, ownerWhere, userId or guestId) in its where clause.
+    // Every query on notes names its owner (ownedNoteWhere, getNoteOwnerWhere, ownerWhere, userId or guestId) in its where clause.
     // Maintenance jobs that work across owners go in the list below, with the reason.
     const ACROSS_OWNERS = new Set([
       'src/server/maintenance/cleanup.ts', // deletes expired guest notes, whoever they belong to
@@ -145,7 +145,7 @@ describe('the source', () => {
         if (['create', 'createMany'].includes(match[1])) continue;
         const call = source.slice(match.index, source.indexOf('\n    })', match.index) + 1 || match.index + 600).slice(0, 600);
         const where = /where:\s*([^\n]*)/.exec(call)?.[1] ?? '(none)';
-        if (!/ownedNoteWhere|ownerWhere|whereClause|userId|guestId/.test(where)) {
+        if (!/ownedNoteWhere|getNoteOwnerWhere|ownerWhere|whereClause|userId|guestId/.test(where)) {
           const line = source.slice(0, match.index).split('\n').length;
           unscoped.push(`${file}:${line} note.${match[1]} where ${where}`);
         }

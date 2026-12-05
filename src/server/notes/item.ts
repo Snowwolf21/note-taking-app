@@ -7,6 +7,7 @@ import { toNoteResponse } from '@/lib/note-response';
 import { logger } from '@/lib/logger';
 import { createErrorResponse, unexpectedErrorResponse } from '@/lib/api-response';
 import { readJsonObject } from '@/lib/api-request';
+import { limitNoteWrite } from './limits';
 
 // ─── Zod Schemas ─────────────────────────────────────────────────────────────
 
@@ -72,6 +73,8 @@ export async function PUT(
     const log = logger.child({ module: 'api/notes/[id]', requestId, noteId: id });
     const currentUser = await getCurrentUser();
     const owner = await getNoteOwner(currentUser);
+    const limited = await limitNoteWrite(req, owner, 'change', requestId);
+    if (limited) return limited;
     const read = await readJsonObject(req, requestId);
     if (!read.ok) return read.response;
     const parsed = UpdateNoteSchema.safeParse(read.body);
@@ -139,6 +142,8 @@ export async function PATCH(
     const log = logger.child({ module: 'api/notes/[id]', requestId, noteId: id });
     const currentUser = await getCurrentUser();
     const owner = await getNoteOwner(currentUser);
+    const limited = await limitNoteWrite(req, owner, 'change', requestId);
+    if (limited) return limited;
     const read = await readJsonObject(req, requestId);
     if (!read.ok) return read.response;
 
@@ -208,6 +213,8 @@ export async function DELETE(
     const log = logger.child({ module: 'api/notes/[id]', requestId, noteId: id });
     const currentUser = await getCurrentUser();
     const owner = await getNoteOwner(currentUser);
+    const limited = await limitNoteWrite(req, owner, 'change', requestId);
+    if (limited) return limited;
     const permanent = new URL(req.url).searchParams.get('permanent') === 'true';
 
     const txResult = await db.$transaction(async (tx) => {
