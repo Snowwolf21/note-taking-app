@@ -373,6 +373,8 @@ The app starts in guest mode and seeds demo notes automatically on first load. `
 | `BACKUP_DIR` | Optional | Where `npm run db:backup` writes backups. Defaults to `./backups` (git-ignored); use another disk in production. |
 | `BACKUP_KEEP` | Optional | How many backups to keep. Defaults to 14. |
 | `HEALTH_CHECK_TOKEN` | Optional | Bearer token that unlocks the detailed `/api/health` report for monitoring. Without it, the endpoint only reports `{ status }`. |
+| `NEXT_PUBLIC_SENTRY_DSN` | Recommended in production | Turns on error tracking: browser crashes, errors caught by the error boundaries, unhandled server errors, and everything logged with `logger.error`. Without it nothing is sent. |
+| `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT` | With the DSN | Build-time only: upload source maps to Sentry, then delete the browser's copies so the site never serves them. |
 | `TRUSTED_PROXY_HOPS` | Required in production | How many proxies in front of the app append to `X-Forwarded-For` (1 for a single reverse proxy or most hosts, 2 for a CDN in front of a load balancer). Without it, every client shares one rate limit. The app must not be reachable without going through them. |
 
 ---
@@ -440,6 +442,17 @@ The app is hosted on Vercel, connected to this GitHub repository: each push to `
    | Alert | after 2 failed checks in a row, by email and, if offered, SMS or a phone app |
 
    Then pause the database (or break `DATABASE_AUTH_TOKEN` on a preview) once to see the alert arrive.
+
+8. **Error tracking:** create a Sentry project (platform: Next.js) and set the four `SENTRY` settings above for Production and Preview. Then:
+   - **Alerts → Create Alert → Issues:** "A new issue is created" and "An issue is seen more than 10 times in 1 hour", each notifying you by email (and Slack or the phone app, if you use them). Filter by `environment:production` so previews do not page you.
+   - **Settings → Security & Privacy:** turn on *Data Scrubber* and *Use Default Scrubbers*, and *Prevent Storing of IP Addresses*. The app already scrubs every event before it is sent (`src/lib/redact.ts`); this is a second net.
+   - Check it works: on a preview, open the browser console and run `setTimeout(() => { throw new Error('Sentry test') })`. The error should appear in Sentry within a minute, with readable file names.
+
+### Logs and error reports
+
+Server code logs through `src/lib/logger.ts`, never `console` (`src/lib/server-logging.test.ts` fails otherwise). Each line is one JSON object: `timestamp`, `level`, `message`, and a `context` that includes `requestId`, `route`, `method` and, once the session is checked, `userId`, with no code passing them by hand (`src/lib/request-context.ts`). `logger.error` also reports to Sentry.
+
+Nothing secret or personal leaves the app in a log line or an error report. `src/lib/redact.ts` checks every field name (anything containing `password`, `token`, `secret`, `apikey`, `authorization`, `cookie`, `signature` and similar is replaced) and every piece of text, whatever its field (JSON Web Tokens, `Bearer` values, credentials in URLs, secret query parameters, provider keys, card numbers and email addresses are replaced). Error messages and stack traces go through the same check. Sentry events additionally lose their cookies, and their user is reduced to an id.
 
 ### Rolling back
 

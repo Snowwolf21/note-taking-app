@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { NextRequest } from 'next/server';
 import { middleware, config } from '@/middleware';
 import nextConfig from '../../next.config';
-import { createNonce, pageContentSecurityPolicy, STATIC_SECURITY_HEADERS } from './security-headers';
+import { createNonce, errorReportOrigin, pageContentSecurityPolicy, STATIC_SECURITY_HEADERS } from './security-headers';
 
 const directive = (policy: string, name: string) => policy.split('; ').find(d => d.startsWith(`${name} `)) ?? '';
 
@@ -30,6 +30,15 @@ describe('the page Content-Security-Policy', () => {
     expect(directive(dev, 'script-src')).toBe("script-src 'self' 'nonce-abc123' 'strict-dynamic' 'unsafe-eval'");
     expect(directive(dev, 'connect-src')).toBe("connect-src 'self' ws:");
     expect(dev).not.toContain('upgrade-insecure-requests');
+  });
+
+  it('lets pages send error reports to Sentry\'s ingest address only when error tracking is on', () => {
+    const dsn = 'https://publickey@o123.ingest.us.sentry.io/456';
+    const withSentry = pageContentSecurityPolicy({ nonce: 'abc123', dev: false, errorReportOrigin: errorReportOrigin(dsn) });
+    expect(directive(withSentry, 'connect-src')).toBe("connect-src 'self' https://o123.ingest.us.sentry.io");
+    expect(errorReportOrigin(undefined)).toBeUndefined();
+    expect(errorReportOrigin('not a url')).toBeUndefined();
+    expect(errorReportOrigin('http://k@insecure.example.com/1')).toBeUndefined();
   });
 
   it('uses a fresh 128-bit nonce each time', () => {
@@ -82,9 +91,9 @@ describe('the fixed headers', () => {
 
   it('go on every response, and pages get no second, fixed CSP that would clash with the nonce', async () => {
     const rules = await nextConfig.headers!();
-    const everywhere = rules.find(r => r.source === '/(.*)')!;
+    const everywhere = rules.find((r: { source: string }) => r.source === '/(.*)')!;
     expect(everywhere.headers).toEqual(STATIC_SECURITY_HEADERS);
-    const pageCsp = rules.filter(r => r.source !== '/api/:path*').flatMap(r => r.headers).filter(h => h.key.toLowerCase() === 'content-security-policy');
+    const pageCsp = rules.filter((r: { source: string }) => r.source !== "/api/:path*").flatMap((r: { headers: { key: string }[] }) => r.headers).filter((h: { key: string }) => h.key.toLowerCase() === "content-security-policy");
     expect(pageCsp).toEqual([]);
   });
 });

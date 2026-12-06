@@ -10,6 +10,8 @@ import {
   LINKEDIN_STATE_COOKIE as STATE_COOKIE,
   LinkedInConfigurationError,
 } from '@/lib/linkedin';
+import { withRequestContext } from '@/lib/request-context';
+import { logger } from '@/lib/logger';
 
 interface TokenResponse {
   access_token?: unknown;
@@ -51,7 +53,7 @@ async function parseProviderJson<T>(response: Response, providerStep: string): P
   return value as T;
 }
 
-export async function GET(request: Request) {
+async function handleGET(request: Request) {
   let config: ReturnType<typeof getLinkedInConfig>;
   try {
     config = getLinkedInConfig();
@@ -59,7 +61,7 @@ export async function GET(request: Request) {
     if (error instanceof LinkedInConfigurationError) {
       return NextResponse.json({ error: error.message }, { status: 503 });
     }
-    console.error('Error configuring LinkedIn OAuth callback:', error);
+    logger.error('Error configuring LinkedIn OAuth callback', error);
     return NextResponse.json({ error: 'LinkedIn authorization is unavailable.' }, { status: 500 });
   }
 
@@ -112,7 +114,7 @@ export async function GET(request: Request) {
       cache: 'no-store',
     });
     if (!tokenResponse.ok) {
-      console.error('LinkedIn token exchange failed with status:', tokenResponse.status);
+      logger.error('LinkedIn token exchange failed with status', undefined, { status: tokenResponse.status });
       return redirectToApp(config, 'connection_failed');
     }
 
@@ -133,7 +135,7 @@ export async function GET(request: Request) {
       cache: 'no-store',
     });
     if (!profileResponse.ok) {
-      console.error('LinkedIn profile lookup failed with status:', profileResponse.status);
+      logger.error('LinkedIn profile lookup failed with status', undefined, { status: profileResponse.status });
       return redirectToApp(config, 'connection_failed');
     }
 
@@ -186,7 +188,9 @@ export async function GET(request: Request) {
     await db.linkedInConnection.deleteMany({ where: { userId: currentUser.id } });
     return redirectToApp(config, 'connected');
   } catch (error) {
-    console.error('Error completing LinkedIn OAuth:', error);
+    logger.error('Error completing LinkedIn OAuth', error);
     return redirectToApp(config, 'connection_failed');
   }
 }
+
+export const GET = withRequestContext(handleGET);

@@ -14,6 +14,8 @@ import {
   parseSocialProvider,
   readProviderJson,
 } from '@/lib/social';
+import { withRequestContext } from '@/lib/request-context';
+import { logger } from '@/lib/logger';
 
 interface TokenResponse {
   access_token?: unknown;
@@ -108,7 +110,7 @@ function redirectResult(appUrl: string, provider: string, result: string) {
   return response;
 }
 
-export async function GET(
+async function handleGET(
   request: Request,
   { params }: { params: Promise<{ provider: string }> }
 ) {
@@ -126,7 +128,7 @@ export async function GET(
     if (error instanceof LinkedInConfigurationError) {
       return NextResponse.json({ error: error.message }, { status: 503 });
     }
-    console.error(`Could not configure ${provider} callback:`, error);
+    logger.error(`Could not configure ${provider} callback`, error);
     return NextResponse.json({ error: 'Social account authorization is unavailable.' }, { status: 500 });
   }
 
@@ -166,7 +168,7 @@ export async function GET(
   try {
     const tokenResponse = await tokenRequest(provider, code, state);
     if (!tokenResponse.ok) {
-      console.error(`${provider} token exchange failed with status:`, tokenResponse.status);
+      logger.error(`${provider} token exchange failed with status`, undefined, { status: tokenResponse.status });
       return redirectResult(process.env.APP_URL!, provider, 'connection_failed');
     }
     const token = await readProviderJson<TokenResponse>(tokenResponse, provider);
@@ -196,7 +198,7 @@ export async function GET(
         cache: 'no-store',
       });
       if (!exchangeResponse.ok) {
-        console.error(`${provider} long-lived token exchange failed with status:`, exchangeResponse.status);
+        logger.error(`${provider} long-lived token exchange failed with status`, undefined, { status: exchangeResponse.status });
         return redirectResult(process.env.APP_URL!, provider, 'connection_failed');
       }
       const exchanged = await readProviderJson<TokenResponse>(exchangeResponse, `${provider} token exchange`);
@@ -219,7 +221,7 @@ export async function GET(
         cache: 'no-store',
       });
       if (!pagesResponse.ok) {
-        console.error('Facebook Page lookup failed with status:', pagesResponse.status);
+        logger.error('Facebook Page lookup failed with status', undefined, { status: pagesResponse.status });
         return redirectResult(process.env.APP_URL!, provider, 'connection_failed');
       }
       const pages = await readProviderJson<FacebookPagesResponse>(pagesResponse, 'Facebook Pages API');
@@ -268,7 +270,7 @@ export async function GET(
           cache: 'no-store',
         });
         if (!profileResponse.ok) {
-          console.error('X profile lookup failed with status:', profileResponse.status);
+          logger.error('X profile lookup failed with status', undefined, { status: profileResponse.status });
           return redirectResult(process.env.APP_URL!, provider, 'connection_failed');
         }
         const profileData = await readProviderJson<{ data?: ProfileResponse }>(profileResponse, 'X profile API');
@@ -286,7 +288,7 @@ export async function GET(
           cache: 'no-store',
         });
         if (!profileResponse.ok) {
-          console.error('Threads profile lookup failed with status:', profileResponse.status);
+          logger.error('Threads profile lookup failed with status', undefined, { status: profileResponse.status });
           return redirectResult(process.env.APP_URL!, provider, 'connection_failed');
         }
         const profile = await readProviderJson<ProfileResponse>(profileResponse, 'Threads profile API');
@@ -324,7 +326,9 @@ export async function GET(
     }
     return redirectResult(process.env.APP_URL!, provider, 'connected');
   } catch (error) {
-    console.error(`Error completing ${provider} authorization:`, error);
+    logger.error(`Error completing ${provider} authorization`, error);
     return redirectResult(process.env.APP_URL!, provider, 'connection_failed');
   }
 }
+
+export const GET = withRequestContext(handleGET);
