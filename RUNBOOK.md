@@ -6,8 +6,8 @@ What to do when something breaks, in order. Each scenario says how you will noti
 
 | What | Where |
 |---|---|
-| App | Vercel project (region `iad1`, pinned in `vercel.json`) |
-| Database | Turso, `aws-us-east-1` |
+| App | Vercel project (region `dub1`, Dublin, pinned in `vercel.json`) |
+| Database | Turso, `aws-eu-west-1` (Ireland) |
 | Rate limits | Redis (`REDIS_URL`) |
 | Email | Resend |
 | Errors | Sentry (alerts by email) |
@@ -77,7 +77,7 @@ turso db create inkwell-restored --from-file restore-check/inkwell-<stamp>.db
 Turso's CLI changes; if a flag is refused, `turso db create --help` has the current one.
 
 *Then, either way:*
-1. Create the new database in the same region as before (`aws-us-east-1`). The deploy settings check refuses a production deploy whose database is in another region than `vercel.json`.
+1. Create the new database in the same region as before (`aws-eu-west-1`). The deploy settings check refuses a production deploy whose database is in another region than `vercel.json`.
 2. Check it before anyone uses it: point a **preview** deployment at it (Vercel → Settings → Environment Variables → Preview: `DATABASE_URL` from `turso db show inkwell-restored --url`, `DATABASE_AUTH_TOKEN` from `turso db tokens create inkwell-restored`), redeploy the preview, run `npm run smoke -- <preview-url>`, sign in and open a few notes.
 3. Switch production: the same two settings for Production, then Vercel → Deployments → the current production deployment → ⋯ → **Redeploy** (settings apply only to new deployments).
 4. Point the nightly backup at the new database: update the repository secrets `PRODUCTION_DATABASE_URL` and `PRODUCTION_DATABASE_READ_TOKEN` (`turso db tokens create inkwell-restored --read-only`), then run **Actions → Production backup → Run workflow**.
