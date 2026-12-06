@@ -46,6 +46,9 @@ jobs:
           npm run db:migrate
           npm run db:backup
           npm run db:restore-drill
+          # The nightly production backup's path (export, then restore test), on this database.
+          BACKUP_DIR="$RUNNER_TEMP/exports" npm run db:export
+          BACKUP_DIR="$RUNNER_TEMP/exports" npm run db:restore-drill
         env:
           DATABASE_URL: file:${{ runner.temp }}/ci.db
           BACKUP_DIR: ${{ runner.temp }}/backups

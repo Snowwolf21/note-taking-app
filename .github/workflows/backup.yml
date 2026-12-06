@@ -1,0 +1,86 @@
+name: Production backup
+
+# Every night: copy the production database out of Turso, prove the copy restores, encrypt it and store it in
+# a bucket with another provider, then read it back to prove the upload is whole. Turso's own point-in-time
+# recovery stays the first resort; this is the copy that survives losing the Turso account or database.
+# A failed run emails whoever last changed this file's schedule (GitHub → Settings → Notifications → Actions).
+# Setup and restoring: RUNBOOK.md → "Production backups".
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Back up production
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # BACKUP_DIR is set by the first step: a job's env cannot read the runner context (runner.temp).
+      BACKUP_KEEP: 1
+      AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
+      BUCKET: ${{ vars.BACKUP_S3_BUCKET }}
+      ENDPOINT: ${{ vars.BACKUP_S3_ENDPOINT }}
+      AWS_DEFAULT_REGION: ${{ vars.BACKUP_S3_REGION || 'auto' }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+    steps:
+      # A backup that is not configured must fail, not pass doing nothing.
+      - name: Check the backup settings
+        env:
+          PRODUCTION_DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+          PRODUCTION_DATABASE_READ_TOKEN: ${{ secrets.PRODUCTION_DATABASE_READ_TOKEN }}
+        run: |
+          missing=""
+          for name in PRODUCTION_DATABASE_URL PRODUCTION_DATABASE_READ_TOKEN AGE_RECIPIENT BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Production is not being backed up. Missing:$missing (see RUNBOOK.md → Production backups)."
+            exit 1
+          fi
+          echo "BACKUP_DIR=$RUNNER_TEMP/backup" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Export production
+        run: npm run db:export
+        env:
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+          DATABASE_AUTH_TOKEN: ${{ secrets.PRODUCTION_DATABASE_READ_TOKEN }}
+
+      - name: Prove the copy restores
+        run: npm run db:restore-drill
+
+      - name: Encrypt
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq age
+          name="$(basename "$(ls "$BACKUP_DIR"/inkwell-*.db)" .db)"
+          tar -C "$BACKUP_DIR" -cf - "$name.db" "$name.db.json" | age -r "$AGE_RECIPIENT" > "$RUNNER_TEMP/$name.tar.age"
+          echo "ARCHIVE=$name.tar.age" >> "$GITHUB_ENV"
+
+      - name: Upload, then read back
+        run: |
+          endpoint=${ENDPOINT:+--endpoint-url $ENDPOINT}
+          aws s3 cp $endpoint --only-show-errors "$RUNNER_TEMP/$ARCHIVE" "s3://$BUCKET/inkwell/$ARCHIVE"
+          aws s3 cp $endpoint --only-show-errors "s3://$BUCKET/inkwell/$ARCHIVE" "$RUNNER_TEMP/readback.age"
+          if [ "$(sha256sum < "$RUNNER_TEMP/$ARCHIVE")" != "$(sha256sum < "$RUNNER_TEMP/readback.age")" ]; then
+            echo "::error::The stored backup does not match what was uploaded."
+            exit 1
+          fi
+          echo "✓ Stored s3://$BUCKET/inkwell/$ARCHIVE ($(stat -c %s "$RUNNER_TEMP/$ARCHIVE") bytes)" | tee -a "$GITHUB_STEP_SUMMARY"

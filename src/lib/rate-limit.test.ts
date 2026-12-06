@@ -101,3 +101,27 @@ describe('without Redis in production', () => {
     vi.unstubAllEnvs();
   });
 });
+
+describe('the rate-limit store health check', () => {
+  it('reports "not_configured" without REDIS_URL, without trying to connect', async () => {
+    const { checkRateLimitStore } = await import('./rate-limit');
+    expect(await checkRateLimitStore()).toBe('not_configured');
+  });
+});
+
+describe('the rate-limit store health check, with Redis configured but unreachable', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it('answers "unhealthy" quickly instead of hanging the health endpoint', async () => {
+    vi.resetModules();
+    // Port 1 on this machine: nothing listens, so the connection is refused at once.
+    vi.stubEnv('REDIS_URL', 'redis://127.0.0.1:1');
+    const { checkRateLimitStore } = await import('./rate-limit');
+    const started = Date.now();
+    expect(await checkRateLimitStore(1_000)).toBe('unhealthy');
+    expect(Date.now() - started).toBeLessThan(2_500);
+  });
+});
