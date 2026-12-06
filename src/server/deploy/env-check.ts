@@ -15,7 +15,29 @@ const OPTIONAL_PAIRS: [string, string][] = [
 ];
 const SOCIAL_PROVIDERS = ['LINKEDIN_CLIENT_ID', 'FACEBOOK_APP_ID', 'X_CLIENT_ID', 'THREADS_APP_ID'];
 
-export function deployEnvProblems(env: Env): string[] {
+/** The Vercel region in the same AWS region as each Turso one. */
+const VERCEL_REGION_FOR_AWS: Record<string, string> = {
+  'us-east-1': 'iad1', 'us-east-2': 'cle1', 'us-west-1': 'sfo1', 'us-west-2': 'pdx1', 'ca-central-1': 'yul1',
+  'sa-east-1': 'gru1', 'eu-west-1': 'dub1', 'eu-west-2': 'lhr1', 'eu-west-3': 'cdg1', 'eu-central-1': 'fra1',
+  'eu-north-1': 'arn1', 'ap-south-1': 'bom1', 'ap-northeast-1': 'hnd1', 'ap-northeast-2': 'icn1',
+  'ap-southeast-1': 'sin1', 'ap-southeast-2': 'syd1',
+};
+
+/**
+ * Every signed-in request reads its session from the database, so the functions must run beside it: a query
+ * that crosses a continent costs tens of milliseconds, several times a request. Turso's AWS hostnames name
+ * their region (db-org.aws-us-east-1.turso.io); older ones do not, and are not checked.
+ */
+function regionProblem(databaseUrl: string, functionRegions: string[] | undefined): string | undefined {
+  const awsRegion = /\.aws-([a-z]+-[a-z]+-\d)\.turso\.io(?::\d+)?(?:[/?]|$)/.exec(databaseUrl)?.[1];
+  const wanted = awsRegion && VERCEL_REGION_FOR_AWS[awsRegion];
+  if (!wanted || !functionRegions) return undefined;
+  if (functionRegions.length === 1 && functionRegions[0] === wanted) return undefined;
+  return `DATABASE_URL is a database in aws-${awsRegion}, but vercel.json runs the functions in ${functionRegions.join(', ') || 'no region'}: set "regions": ["${wanted}"], or every query crosses the distance between them.`;
+}
+
+/** `functionRegions` is vercel.json's `regions`, where the app's functions run. */
+export function deployEnvProblems(env: Env, functionRegions?: string[]): string[] {
   const problems: string[] = [];
   const has = (name: string) => Boolean(env[name]?.trim());
   const require = (name: string, why: string) => { if (!has(name)) problems.push(`${name} is not set: ${why}`); };
@@ -32,6 +54,8 @@ export function deployEnvProblems(env: Env): string[] {
   } else if (/^(libsql|https|wss):\/\//.test(databaseUrl) && !has('DATABASE_AUTH_TOKEN')) {
     problems.push('DATABASE_AUTH_TOKEN is not set: a hosted libSQL database needs it.');
   }
+  const misplaced = regionProblem(databaseUrl, functionRegions);
+  if (misplaced) problems.push(misplaced);
 
   if (!has('APP_URL')) problems.push('APP_URL is not set: the public https address, used in emails and sign-in redirects.');
   else if (!/^https:\/\/[^/\s]+\/?$/.test(env.APP_URL!.trim())) problems.push('APP_URL must be the https origin only, such as https://notes.example.com.');
