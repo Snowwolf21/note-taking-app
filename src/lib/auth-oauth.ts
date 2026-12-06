@@ -10,6 +10,7 @@ import {
   ACCESS_TOKEN_MAX_AGE_SECONDS,
   REFRESH_TOKEN_MAX_AGE_SECONDS,
 } from '@/lib/session-constants';
+import { logger } from './logger';
 
 export const AUTH_OAUTH_PROVIDERS = ['google', 'linkedin'] as const;
 export type AuthOAuthProvider = (typeof AUTH_OAUTH_PROVIDERS)[number];
@@ -234,7 +235,7 @@ export async function completeAuthOAuth(
     cache: 'no-store',
   });
   if (!tokenResponse.ok) {
-    console.error(`${provider} sign-in token exchange failed with status:`, tokenResponse.status);
+    logger.error(`${provider} sign-in token exchange failed with status`, undefined, { status: tokenResponse.status });
     return redirectToApp(provider, 'connection_failed');
   }
   const token = await parseJson<OAuthTokenResponse>(tokenResponse, `${provider} token exchange`);
@@ -248,7 +249,7 @@ export async function completeAuthOAuth(
     cache: 'no-store',
   });
   if (!profileResponse.ok) {
-    console.error(`${provider} sign-in profile lookup failed with status:`, profileResponse.status);
+    logger.error(`${provider} sign-in profile lookup failed with status`, undefined, { status: profileResponse.status });
     return redirectToApp(provider, 'connection_failed');
   }
   const profile = await parseJson<OAuthProfile>(profileResponse, `${provider} profile lookup`);
@@ -345,7 +346,7 @@ export async function signInWithProviderIdentity(identity: ProviderIdentity) {
 
   if (takeOver) {
     await sendPasswordChangedEmail(email, { reason: 'replaced-by-sign-in', at: now, provider: identity.provider })
-      .catch((error) => console.error('Password change notice failed:', error));
+      .catch((error) => logger.error('Password change notice failed', error));
   }
   return user;
 }

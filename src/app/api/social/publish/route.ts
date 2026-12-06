@@ -16,6 +16,7 @@ import { recordPaidCall } from '@/server/usage/record';
 import { PUBLISH_LIMITS } from '@/lib/social-limits';
 import { logger } from '@/lib/logger';
 import { createErrorResponse } from '@/lib/api-response';
+import { withRequestContext } from '@/lib/request-context';
 
 const PublishSchema = z.object({
   noteId: z.string().uuid(),
@@ -248,7 +249,7 @@ async function readProviderFailure(response: Response, provider: string): Promis
   if (response.status === 429) {
     throw new Error(`${provider} rate-limited this publish request. Try again later.`);
   }
-  console.error(`${provider} publish request failed with status:`, response.status);
+  logger.error(`${provider} publish request failed with status`, undefined, { status: response.status });
   if (response.status >= 500) {
     throw Object.assign(
       new Error(`${provider} returned a server error. Check the profile before retrying.`),
@@ -258,7 +259,7 @@ async function readProviderFailure(response: Response, provider: string): Promis
   throw new Error(`${provider} could not publish this note.`);
 }
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const reqId = request.headers.get('x-request-id') || undefined;
   const log = logger.child({ module: 'api/social/publish', requestId: reqId });
 
@@ -412,7 +413,7 @@ export async function POST(request: Request) {
           data: { status },
         });
         if (unknownOutcome) {
-          console.error(`${account.provider} publish outcome is unknown:`, error);
+          logger.error(`${account.provider} publish outcome is unknown`, error);
         }
         return {
           accountId: account.id,
@@ -438,3 +439,5 @@ export async function POST(request: Request) {
     return createErrorResponse('Could not process the social publishing request.', 500, reqId);
   }
 }
+
+export const POST = withRequestContext(handlePOST);

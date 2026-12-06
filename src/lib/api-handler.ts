@@ -2,6 +2,7 @@ import { createErrorResponse, unexpectedErrorResponse } from '@/lib/api-response
 import { readJsonObject } from '@/lib/api-request';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
 import { logger, type Logger } from '@/lib/logger';
+import { runWithRequestContext } from '@/lib/request-context';
 
 export interface ApiContext {
   req: Request;
@@ -23,9 +24,16 @@ interface ApiRouteOptions {
 
 /** Gives a route handler the same rate limiting, body parsing and error responses as every other route. */
 export function apiRoute(options: ApiRouteOptions, run: (context: ApiContext) => Promise<Response>) {
-  return async (req: Request): Promise<Response> => {
+  return (req: Request): Promise<Response> => {
     const requestId = req.headers.get('x-request-id') || undefined;
-    const log = logger.child({ module: `api/${options.name}`, requestId });
+    // Every line logged while this request runs, from any module, carries its id, route and (once the session
+    // is checked) user.
+    return runWithRequestContext({ requestId, route: new URL(req.url).pathname, method: req.method }, () =>
+      handle(req, requestId));
+  };
+
+  async function handle(req: Request, requestId: string | undefined): Promise<Response> {
+    const log = logger.child({ module: `api/${options.name}` });
     try {
       if (options.rateLimitPerMinute) {
         const allowed = await checkRateLimit(`${getClientIp(req)}:${options.name}`, {
@@ -63,5 +71,5 @@ export function apiRoute(options: ApiRouteOptions, run: (context: ApiContext) =>
       log.error('Unexpected API error', error);
       return unexpectedErrorResponse(error, 'Internal server error', requestId);
     }
-  };
+  }
 }

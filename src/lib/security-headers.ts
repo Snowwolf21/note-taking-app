@@ -31,7 +31,12 @@ export function createNonce(): string {
  * The policy for a page. Scripts run only with this response's nonce ('strict-dynamic' lets those scripts load
  * the app's chunks). Development adds what hot reloading needs: eval and a websocket.
  */
-export function pageContentSecurityPolicy({ nonce, dev }: { nonce: string; dev: boolean }): string {
+export function pageContentSecurityPolicy({ nonce, dev, errorReportOrigin }: {
+  nonce: string;
+  dev: boolean;
+  /** Sentry's ingest address, when error tracking is on: the only other place a page may send data to. */
+  errorReportOrigin?: string;
+}): string {
   return [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${dev ? " 'unsafe-eval'" : ''}`,
@@ -39,11 +44,22 @@ export function pageContentSecurityPolicy({ nonce, dev }: { nonce: string; dev: 
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self'",
     "img-src 'self' data: blob:",
-    `connect-src 'self'${dev ? ' ws:' : ''}`,
+    `connect-src 'self'${errorReportOrigin ? ` ${errorReportOrigin}` : ''}${dev ? ' ws:' : ''}`,
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
     "frame-ancestors 'none'",
     ...(dev ? [] : ['upgrade-insecure-requests']),
   ].join('; ');
+}
+
+/** The https origin a Sentry DSN reports to (https://key@o1.ingest.us.sentry.io/2 → https://o1.ingest.us.sentry.io). */
+export function errorReportOrigin(dsn: string | undefined): string | undefined {
+  if (!dsn) return undefined;
+  try {
+    const url = new URL(dsn);
+    return url.protocol === 'https:' ? url.origin : undefined;
+  } catch {
+    return undefined;
+  }
 }

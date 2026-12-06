@@ -1,5 +1,6 @@
 'use client';
 
+import { reportClientError } from '@/lib/client-error-reporting';
 import React, { Component, type ReactNode } from 'react';
 import { AlertCircle, Copy, RotateCcw, Check } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
@@ -28,6 +29,8 @@ export class EditorErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo): void {
     console.error('[EditorErrorBoundary] Caught rendering error in NoteEditor:', error, errorInfo);
+    // The component stack only: the note's text is never attached.
+    reportClientError(error, { tags: { boundary: 'editor' }, contexts: { react: { componentStack: errorInfo.componentStack ?? undefined } } });
   }
 
   handleCopyRaw = async () => {

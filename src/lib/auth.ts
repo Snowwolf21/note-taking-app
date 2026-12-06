@@ -16,6 +16,7 @@ import {
   GUEST_COOKIE_MAX_AGE_SECONDS,
 } from './session-constants';
 import { logger } from './logger';
+import { setRequestUser } from './request-context';
 
 
 type RotationSuccess = {
@@ -443,7 +444,14 @@ async function renewCurrentUser(refreshToken: string): Promise<UserSession | nul
  * Call from route handlers only: it may renew the session, which sets cookies.
  * Returns null when no one is signed in, and throws AuthUnavailableError when that cannot be checked.
  */
+/** The signed-in user, if any. Also tells the request's log context whose request this is. */
 export async function getCurrentUser(): Promise<UserSession | null> {
+  const user = await resolveCurrentUser();
+  setRequestUser(user?.id);
+  return user;
+}
+
+async function resolveCurrentUser(): Promise<UserSession | null> {
   try {
     const cookieStore = await cookies();
     const now = new Date();

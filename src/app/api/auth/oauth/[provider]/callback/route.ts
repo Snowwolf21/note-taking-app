@@ -5,8 +5,10 @@ import {
   OAuthConfigurationError,
   redirectAuthOAuthError,
 } from '@/lib/auth-oauth';
+import { withRequestContext } from '@/lib/request-context';
+import { logger } from '@/lib/logger';
 
-export async function GET(
+async function handleGET(
   request: Request,
   { params }: { params: Promise<{ provider: string }> },
 ) {
@@ -20,7 +22,9 @@ export async function GET(
     if (error instanceof OAuthConfigurationError) {
       return NextResponse.json({ error: error.message }, { status: 503 });
     }
-    console.error('Could not complete social sign-in:', error);
+    logger.error('Could not complete social sign-in', error);
     return redirectAuthOAuthError(value, 'connection_failed');
   }
 }
+
+export const GET = withRequestContext(handleGET);

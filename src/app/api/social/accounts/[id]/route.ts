@@ -2,8 +2,10 @@ import { NextResponse } from 'next/server';
 import { checkSession } from '@/lib/session-user';
 import { db } from '@/lib/db';
 import { isSameOriginSocialRequest } from '@/lib/social';
+import { withRequestContext } from '@/lib/request-context';
+import { logger } from '@/lib/logger';
 
-export async function DELETE(
+async function handleDELETE(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -36,7 +38,9 @@ export async function DELETE(
     ]);
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error('Error disconnecting social destination:', error);
+    logger.error('Error disconnecting social destination', error);
     return NextResponse.json({ error: 'Could not disconnect social account.' }, { status: 500 });
   }
 }
+
+export const DELETE = withRequestContext(handleDELETE);

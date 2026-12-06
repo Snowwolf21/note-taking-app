@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { createNonce, pageContentSecurityPolicy } from '@/lib/security-headers';
+import { createNonce, errorReportOrigin, pageContentSecurityPolicy } from '@/lib/security-headers';
 
 // API endpoints, for correlation and security, and every page, for its Content-Security-Policy nonce.
 // Built files (_next/static, images) carry no scripts of their own and are left alone.
@@ -17,7 +17,11 @@ export const config = {
  */
 function pageWithNonce(request: NextRequest) {
   const nonce = createNonce();
-  const policy = pageContentSecurityPolicy({ nonce, dev: process.env.NODE_ENV === 'development' });
+  const policy = pageContentSecurityPolicy({
+    nonce,
+    dev: process.env.NODE_ENV === 'development',
+    errorReportOrigin: errorReportOrigin(process.env.NEXT_PUBLIC_SENTRY_DSN),
+  });
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set('x-nonce', nonce);
   requestHeaders.set('content-security-policy', policy);

@@ -6,6 +6,7 @@
 
 import { claimEmail, type EmailKind, type EmailRefusal } from '@/lib/email-budget';
 import { recordPaidCall } from '@/server/usage/record';
+import { logger } from './logger';
 
 export interface SendEmailResult {
   success: boolean;
@@ -37,6 +38,8 @@ async function sendEmail(message: EmailMessage, kind: EmailKind): Promise<SendEm
     };
   }
 
+  // Local development and tests only (never a deploy: Vercel builds previews for production too), so a reset
+  // link can be followed without an email account.
   if (process.env.NODE_ENV !== 'production') {
     console.info(`[Email] To ${message.to}: ${message.subject}\n${message.text}`);
     return { success: true };
@@ -44,7 +47,7 @@ async function sendEmail(message: EmailMessage, kind: EmailKind): Promise<SendEm
 
   const resendApiKey = process.env.RESEND_API_KEY;
   if (!resendApiKey) {
-    console.warn(`[Email] Could not send "${message.subject}": RESEND_API_KEY is not configured.`);
+    logger.warn('Email not sent: RESEND_API_KEY is not configured', { module: 'email', kind });
     return { success: false, error: 'Email delivery service is currently not configured on this server.' };
   }
 
@@ -66,13 +69,14 @@ async function sendEmail(message: EmailMessage, kind: EmailKind): Promise<SendEm
     });
     await recordPaidCall({ provider: 'resend', feature: kind, ok: response.ok });
     if (!response.ok) {
-      console.error('[Email] Resend dispatch failed:', response.status, await response.text());
+      // Only the status: Resend's error body can repeat the recipient's address.
+      logger.error('Resend refused the email', undefined, { module: 'email', kind, status: response.status });
       return { success: false, error: 'Failed to dispatch email via provider.' };
     }
     return { success: true };
   } catch (error) {
     await recordPaidCall({ provider: 'resend', feature: kind, ok: false });
-    console.error('[Email] Error sending email:', error);
+    logger.error('Email could not reach Resend', error, { module: 'email', kind });
     return { success: false, error: 'Network error communicating with email provider.' };
   }
 }
