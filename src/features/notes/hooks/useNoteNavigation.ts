@@ -28,7 +28,7 @@ export function useNoteNavigation() {
   useEffect(() => {
     if (modal === 'settings') openSettings();
     if (modal === 'auth') {
-      openAuthModal(modalMode === 'register' || modalMode === 'changePassword' ? modalMode : 'login');
+      openAuthModal(modalMode === 'register' || modalMode === 'changePassword' || modalMode === 'verifyEmail' ? modalMode : 'login');
     }
   }, [modal, modalMode, openAuthModal, openSettings]);
 

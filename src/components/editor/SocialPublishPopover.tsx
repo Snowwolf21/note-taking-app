@@ -88,7 +88,7 @@ export function SocialPublishPopover({
                 checked={selectedDestinationIds.includes(destination.id)}
                 disabled={destination.needsReauthorization}
                 onChange={() => onToggleDestination(destination.id)}
-                className="mt-0.5 accent-(--primary)"
+                className="mt-0.5"
               />
               <span className="min-w-0">
                 <span className="block font-semibold text-(--text-main)">

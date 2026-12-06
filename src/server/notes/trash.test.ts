@@ -37,6 +37,7 @@ const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000);
 
 describe.each(['signed-in user', 'guest'])('trash for a %s', (kind) => {
   beforeEach(async () => {
+    await db.socialPost.deleteMany();
     await db.note.deleteMany();
     await db.user.deleteMany();
     session.user = null;
@@ -81,6 +82,31 @@ describe.each(['signed-in user', 'guest'])('trash for a %s', (kind) => {
     expect(await db.note.count({ where: { id: 'n' } })).toBe(1);
     expect((await call('DELETE', 'n', undefined, '?permanent=true')).status).toBe(200);
     expect(await db.note.count({ where: { id: 'n' } })).toBe(0);
+  });
+
+  it('gives every new note its own id, and removes the id when deleted forever', async () => {
+    const created: string[] = [];
+    for (let i = 0; i < 20; i++) {
+      const response = await list.POST(new Request('http://localhost/api/notes', { method: 'POST', body: JSON.stringify({ title: 'Same', content: 'same' }) }));
+      created.push((await response.json()).note.id);
+    }
+    expect(new Set(created).size).toBe(20);
+    for (const id of created) expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+
+    const [gone] = created;
+    await call('DELETE', gone);
+    expect((await call('DELETE', gone, undefined, '?permanent=true')).status).toBe(200);
+    expect(await db.note.count({ where: { id: gone } })).toBe(0);
+    expect((await call('GET', gone)).status).toBe(404);
+    expect(ids(await fetchList('?view=trash'))).not.toContain(gone);
+  });
+
+  it('clears the note from posts that were published from it when it is deleted forever', async () => {
+    if (!session.user) return; // Only accounts publish.
+    await db.socialPost.create({ data: { userId: 'u1', noteId: 'n', requestId: 'r1', status: 'PUBLISHED' } });
+    await call('DELETE', 'n');
+    await call('DELETE', 'n', undefined, '?permanent=true');
+    expect((await db.socialPost.findFirstOrThrow()).noteId).toBeNull();
   });
 
   it('removes only its own notes, after the retention period', async () => {

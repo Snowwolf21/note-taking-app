@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { getNoteOwner, getNoteOwnerWhere, ownsNote } from './note-ownership';
+import { getNoteOwner, getNoteOwnerWhere, ownedNoteWhere } from './note-ownership';
 import type { UserSession } from './auth';
 
 vi.mock('@/lib/auth', () => ({
@@ -12,6 +12,7 @@ describe('Note Ownership Utilities', () => {
     email: 'user@example.com',
     fontTheme: 'sans',
     colorTheme: 'dark',
+    emailVerified: true,
   };
 
   describe('getNoteOwner', () => {
@@ -38,31 +39,16 @@ describe('Note Ownership Utilities', () => {
       expect(where).toEqual({ userId: 'user_uuid_101' });
     });
 
-    it('returns guestId where clause for guest session', () => {
+    it('returns guestId where clause for guest session, excluding notes that moved to an account', () => {
       const where = getNoteOwnerWhere({ userId: null, guestId: 'guest_abc' });
-      expect(where).toEqual({ guestId: 'guest_abc' });
+      expect(where).toEqual({ userId: null, guestId: 'guest_abc' });
     });
   });
 
-  describe('ownsNote', () => {
-    it('verifies ownership for authenticated user matching note.userId', () => {
-      const owner = { userId: 'user_uuid_101', guestId: null };
-      const matchingNote = { userId: 'user_uuid_101', guestId: null };
-      const nonMatchingNote = { userId: 'other_user_202', guestId: null };
-
-      expect(ownsNote(matchingNote, owner)).toBe(true);
-      expect(ownsNote(nonMatchingNote, owner)).toBe(false);
-    });
-
-    it('verifies ownership for guest session matching note.guestId with null userId', () => {
-      const guestOwner = { userId: null, guestId: 'guest_abc' };
-      const matchingGuestNote = { userId: null, guestId: 'guest_abc' };
-      const wrongGuestNote = { userId: null, guestId: 'guest_other' };
-      const userOwnedNote = { userId: 'user_uuid_101', guestId: 'guest_abc' };
-
-      expect(ownsNote(matchingGuestNote, guestOwner)).toBe(true);
-      expect(ownsNote(wrongGuestNote, guestOwner)).toBe(false);
-      expect(ownsNote(userOwnedNote, guestOwner)).toBe(false);
+  describe('ownedNoteWhere', () => {
+    it('finds one note by id only among the owner\'s notes', () => {
+      expect(ownedNoteWhere('n1', { userId: 'u1', guestId: null })).toEqual({ id: 'n1', userId: 'u1' });
+      expect(ownedNoteWhere('n1', { userId: null, guestId: 'g1' })).toEqual({ id: 'n1', userId: null, guestId: 'g1' });
     });
   });
 });

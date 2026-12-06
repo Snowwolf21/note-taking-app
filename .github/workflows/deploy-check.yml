@@ -1,0 +1,35 @@
+name: Deploy check
+
+# Vercel reports each deploy to GitHub; this checks every successful one from the outside, preview and
+# production alike, and production's public address too. A failure shows as a red check on the commit.
+on: deployment_status
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Smoke test (${{ github.event.deployment.environment }})
+    if: github.event.deployment_status.state == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      # The smoke test has no dependencies, so nothing is installed.
+      - name: Check the deployment
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/smoke.mts "$DEPLOY_URL"
+        env:
+          DEPLOY_URL: ${{ github.event.deployment_status.environment_url }}
+          # Vercel → Settings → Deployment Protection → Protection Bypass for Automation.
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+
+      - name: Check the public address
+        if: github.event.deployment.environment == 'Production' && vars.PRODUCTION_URL != ''
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/smoke.mts "$PRODUCTION_URL"
+        env:
+          PRODUCTION_URL: ${{ vars.PRODUCTION_URL }}

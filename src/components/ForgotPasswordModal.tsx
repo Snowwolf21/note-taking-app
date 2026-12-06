@@ -4,6 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { Hash, KeyRound, Mail, RefreshCw } from 'lucide-react';
 import { Button, Dialog, FormMessage, TextField, type FormStatus } from '@/components/ui';
 import { postAuth } from '@/lib/auth-client';
+import { newPasswordProblem, PASSWORD_MIN_LENGTH } from '@/lib/password-policy';
 
 interface ForgotPasswordModalProps {
   isOpen: boolean;
@@ -41,6 +42,8 @@ export function ForgotPasswordModal({ isOpen, onClose, onOpenLogin }: ForgotPass
   };
 
   const resetPassword = async () => {
+    const problem = newPasswordProblem(newPassword);
+    if (problem) throw new Error(problem);
     await postAuth('reset-password', { email, code: code.trim(), newPassword });
     setStatus({ kind: 'success', text: 'Your password has been reset. Sign in with the new one.' });
     setTimeout(() => {
@@ -66,7 +69,7 @@ export function ForgotPasswordModal({ isOpen, onClose, onOpenLogin }: ForgotPass
       ) : (
         <form onSubmit={(event) => void submit(event, resetPassword)} className="space-y-4">
           <TextField label="6-digit code" icon={Hash} inputMode="numeric" autoComplete="one-time-code" placeholder="123456" required value={code} onValueChange={setCode} />
-          <TextField label="New password" icon={KeyRound} type="password" autoComplete="new-password" placeholder="At least 6 characters" required minLength={6} value={newPassword} onValueChange={setNewPassword} />
+          <TextField label="New password" icon={KeyRound} type="password" autoComplete="new-password" placeholder={`At least ${PASSWORD_MIN_LENGTH} characters`} required value={newPassword} onValueChange={setNewPassword} />
           <Button type="submit" size="lg" fullWidth isLoading={loading}>Save new password</Button>
           <Button variant="link" fullWidth onClick={() => { setStep('email'); setStatus(null); }}>Send a new code</Button>
         </form>

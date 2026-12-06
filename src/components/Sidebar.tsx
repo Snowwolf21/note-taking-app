@@ -12,6 +12,7 @@ import {
   LogOut,
   PenTool,
   Key,
+  MailCheck,
   Settings,
   ChevronsUpDown,
   type LucideIcon,
@@ -20,6 +21,7 @@ import { buildNoteUrl, type NotesView } from '@/lib/note-url';
 import { AppLink } from '@/components/ui/AppLink';
 import { Button } from '@/components/ui/Button';
 import { useDialogFocus } from '@/hooks/useDialogFocus';
+import type { AuthModalView, AuthUser } from '@/store/useAppStore';
 
 const VIEWS: { view: NotesView; label: string; icon: LucideIcon }[] = [
   { view: 'all', label: 'All Notes', icon: FileText },
@@ -60,8 +62,8 @@ interface SidebarProps {
   searchQuery: string;
   onNewNote: () => void;
   onOpenSettings: () => void;
-  user: any;
-  onOpenAuth: (view?: 'login' | 'register' | 'changePassword') => void;
+  user: AuthUser | null;
+  onOpenAuth: (view?: AuthModalView) => void;
   onLogout: () => void;
   logoutError: string | null;
   onExitGuest: () => void;
@@ -299,6 +301,14 @@ export function Sidebar({
                       onOpenSettings();
                       onCloseMobile();
                     }} />
+
+                  {!user.emailVerified && (
+                    <MenuItem icon={MailCheck} label="Verify email" onClick={() => {
+                        setIsUserMenuOpen(false);
+                        onOpenAuth('verifyEmail');
+                        onCloseMobile();
+                      }} />
+                  )}
 
                   {/* Change Password Action */}
                   <MenuItem icon={Key} label="Change Password" onClick={() => {

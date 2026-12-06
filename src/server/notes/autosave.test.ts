@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { db } = vi.hoisted(() => {
-  const note = { create: vi.fn(), update: vi.fn(), findUnique: vi.fn() };
+  const note = { create: vi.fn(), update: vi.fn(), findFirst: vi.fn() };
   return { db: { note, $transaction: (run: (tx: unknown) => unknown) => run({ note }) } };
 });
 vi.mock('@/lib/db', () => ({ db }));
@@ -19,7 +19,7 @@ describe('notes API supports autosave', () => {
     vi.clearAllMocks();
     db.note.create.mockImplementation(async ({ data }) => ({ ...stored, ...data }));
     db.note.update.mockImplementation(async ({ data }) => ({ ...stored, ...data }));
-    db.note.findUnique.mockResolvedValue(stored);
+    db.note.findFirst.mockResolvedValue(stored);
   });
 
   it('creates a note that has no title yet, but not a completely empty one', async () => {

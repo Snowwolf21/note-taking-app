@@ -8,6 +8,8 @@ const AUTH_ENDPOINTS = {
   'change-password': ['PUT', '/api/account/password'],
   'forgot-password': ['POST', '/api/account/password-reset'],
   'reset-password': ['POST', '/api/account/password-reset/confirm'],
+  'send-verification': ['POST', '/api/account/email-verification'],
+  'verify-email': ['POST', '/api/account/email-verification/confirm'],
 } as const;
 
 export type AuthAction = keyof typeof AUTH_ENDPOINTS;

@@ -1,4 +1,3 @@
-import type { Note } from '@prisma/client';
 import type { UserSession } from '@/lib/auth';
 import { getOrCreateGuestId } from '@/lib/auth';
 
@@ -12,17 +11,18 @@ export async function getNoteOwner(user: UserSession | null): Promise<NoteOwner>
     : { userId: null, guestId: await getOrCreateGuestId() };
 }
 
+/**
+ * The rows `owner` may see. Every note query includes it, so a note that is not theirs is never even loaded:
+ * nothing depends on a later check being remembered. A guest's notes are the ones with their guestId and no
+ * account: notes that moved to an account are no longer theirs.
+ */
 export function getNoteOwnerWhere(owner: NoteOwner) {
   return owner.userId
     ? { userId: owner.userId }
-    : { guestId: owner.guestId as string };
+    : { userId: null, guestId: owner.guestId as string };
 }
 
-export function ownsNote(
-  note: Pick<Note, 'userId'> & { guestId: string | null },
-  owner: NoteOwner
-): boolean {
-  return owner.userId
-    ? note.userId === owner.userId
-    : note.userId === null && note.guestId === owner.guestId;
+/** One note, only if `owner` owns it. */
+export function ownedNoteWhere(id: string, owner: NoteOwner) {
+  return { id, ...getNoteOwnerWhere(owner) };
 }

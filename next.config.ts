@@ -1,49 +1,29 @@
 import type { NextConfig } from "next";
+import { withSentryConfig } from "@sentry/nextjs/config";
+import { API_CONTENT_SECURITY_POLICY, STATIC_SECURITY_HEADERS } from "./src/lib/security-headers";
 
-const securityHeaders = [
-  // Prevent MIME type sniffing
-  { key: "X-Content-Type-Options", value: "nosniff" },
-  // Disallow embedding in iframes (clickjacking protection)
-  { key: "X-Frame-Options", value: "DENY" },
-  // Legacy XSS filter for older browsers
-  { key: "X-XSS-Protection", value: "1; mode=block" },
-  // Control referrer information
-  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-  // Restrict browser feature access
-  {
-    key: "Permissions-Policy",
-    value: "camera=(), microphone=(self), geolocation=(), interest-cohort=()",
-  },
-  // Content Security Policy — permissive baseline compatible with Next.js
-  {
-    key: "Content-Security-Policy",
-    value: [
-      "default-src 'self'",
-      // Next.js requires 'unsafe-inline' and 'unsafe-eval' for dev HMR;
-      // tighten this with nonces in a production-hardened setup.
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-      "font-src 'self' https://fonts.gstatic.com",
-      "img-src 'self' data: blob:",
-      "connect-src 'self' ws: wss:",
-      "frame-ancestors 'none'",
-    ].join("; "),
-  },
-];
-
+// Pages get their Content-Security-Policy, with a fresh nonce, from the middleware (src/middleware.ts).
 const nextConfig: NextConfig = {
   experimental: {
     optimizePackageImports: ['lucide-react'],
   },
   async headers() {
     return [
-      {
-        // Apply security headers to all routes
-        source: "/(.*)",
-        headers: securityHeaders,
-      },
+      { source: "/(.*)", headers: STATIC_SECURITY_HEADERS },
+      { source: "/api/:path*", headers: [{ key: "Content-Security-Policy", value: API_CONTENT_SECURITY_POLICY }] },
     ];
   },
 };
 
-export default nextConfig;
+// Source maps: with SENTRY_AUTH_TOKEN set (Vercel production and preview), the build uploads them to Sentry,
+// so error reports show the original files and lines, then deletes the browser's copies, so the site never
+// serves them. Without the token nothing is uploaded and the build carries on.
+export default withSentryConfig(nextConfig, {
+  org: process.env.SENTRY_ORG,
+  project: process.env.SENTRY_PROJECT,
+  authToken: process.env.SENTRY_AUTH_TOKEN,
+  widenClientFileUpload: true,
+  sourcemaps: { deleteSourcemapsAfterUpload: true },
+  silent: !process.env.CI,
+  telemetry: false,
+});

@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
 import { useAppStore } from '@/store/useAppStore';
 import type { NotesView } from '@/lib/note-url';
 import type { NoteItem, NoteSummary } from '@/components/NoteList';
@@ -223,11 +223,11 @@ export function useNotes({
       await queryClient.cancelQueries({ queryKey: ['notes'] });
       const previousData = queryClient.getQueryData(queryKey);
 
-      queryClient.setQueriesData({ queryKey: ['notes'] }, (old: any) => {
+      queryClient.setQueriesData<InfiniteData<FetchNotesResponse>>({ queryKey: ['notes'] }, (old) => {
         if (!old?.pages) return old;
         return {
           ...old,
-          pages: old.pages.map((page: any) => ({
+          pages: old.pages.map((page) => ({
             ...page,
             notes: page.notes.map((n: NoteSummary) =>
               n.id === payload.id
@@ -271,11 +271,11 @@ export function useNotes({
       await queryClient.cancelQueries({ queryKey: ['notes'] });
       const previousData = queryClient.getQueryData(queryKey);
 
-      queryClient.setQueriesData({ queryKey: ['notes'] }, (old: any) => {
+      queryClient.setQueriesData<InfiniteData<FetchNotesResponse>>({ queryKey: ['notes'] }, (old) => {
         if (!old?.pages) return old;
         return {
           ...old,
-          pages: old.pages.map((page: any) => ({
+          pages: old.pages.map((page) => ({
             ...page,
             notes: page.notes.map((n: NoteSummary) =>
               n.id === id ? { ...n, isArchived } : n
@@ -301,11 +301,11 @@ export function useNotes({
       await queryClient.cancelQueries({ queryKey: ['notes'] });
       const previousData = queryClient.getQueryData(queryKey);
 
-      queryClient.setQueriesData({ queryKey: ['notes'] }, (old: any) => {
+      queryClient.setQueriesData<InfiniteData<FetchNotesResponse>>({ queryKey: ['notes'] }, (old) => {
         if (!old?.pages) return old;
         return {
           ...old,
-          pages: old.pages.map((page: any) => ({
+          pages: old.pages.map((page) => ({
             ...page,
             notes: page.notes.filter((n: NoteSummary) => n.id !== id),
           })),
@@ -320,10 +320,12 @@ export function useNotes({
       }
       toast.error('Could not delete note');
     },
-    onSuccess: (_result, { id }) => {
+    onSuccess: (_result, { id, permanent }) => {
+      const noteKey = ['note', noteOwnerKey, id];
+      // A note deleted forever no longer exists, so nothing may keep its id.
+      if (permanent) queryClient.removeQueries({ queryKey: noteKey, exact: true });
       // A cached copy must not open in the editor as if the note were still there.
-      queryClient.setQueryData(['note', noteOwnerKey, id], (old: NoteItem | undefined) =>
-        old && { ...old, deletedAt: new Date().toISOString() });
+      else queryClient.setQueryData(noteKey, (old: NoteItem | undefined) => old && { ...old, deletedAt: new Date().toISOString() });
     },
     onSettled: invalidate,
   });

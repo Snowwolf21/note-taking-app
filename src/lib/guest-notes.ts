@@ -40,7 +40,8 @@ export function saveGuestSavedNote(input: {
   }
 
   const existingNotes = getGuestSavedNotes();
-  const id = input.id || `guest-note-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+  // A random UUID, like the server's, so two notes can never share an id.
+  const id = input.id || crypto.randomUUID();
   const now = new Date().toISOString();
 
   const note: NoteItem = {

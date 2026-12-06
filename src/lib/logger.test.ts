@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { Logger, sanitizeLogData } from './logger';
+import { Logger, sanitizeLogData, setErrorReporter } from './logger';
+import { runWithRequestContext, setRequestUser } from './request-context';
 
 describe('Logger', () => {
   const originalEnv = { ...process.env };
@@ -117,5 +118,55 @@ describe('Logger', () => {
         userId: 'user_456',
       });
     });
+  });
+});
+
+describe('what every log line carries, and what it never does', () => {
+  const originalEnv = { ...process.env };
+  afterEach(() => {
+    process.env = { ...originalEnv };
+    setErrorReporter(undefined);
+    vi.restoreAllMocks();
+  });
+  const lines = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map((call) => JSON.parse(call[0] as string));
+
+  it('adds the request id, route and user from the request it is logged in, from any module', async () => {
+    (process.env as Record<string, string | undefined>).NODE_ENV = 'production';
+    const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await runWithRequestContext({ requestId: 'req-1', route: '/api/notes', method: 'GET' }, async () => {
+      await Promise.resolve();
+      setRequestUser('user-42');
+      new Logger({ module: 'notes' }).info('Listed notes');
+    });
+    new Logger().info('Outside any request');
+    const [inside, outside] = lines(spy);
+    expect(inside.context).toEqual({ requestId: 'req-1', route: '/api/notes', method: 'GET', userId: 'user-42', module: 'notes' });
+    expect(outside.context).toBeUndefined();
+  });
+
+  it('scrubs secrets from the message, the context and the error, including objects that are not Errors', () => {
+    (process.env as Record<string, string | undefined>).NODE_ENV = 'production';
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const log = new Logger();
+    log.error('Refresh failed for jane@example.com', new Error('upstream said Bearer abc123def456ghi'), { refreshToken: 'rt', newPassword: 'np' });
+    log.error('Provider answered badly', { access_token: 'at', detail: 'code=xyz123' });
+    const [first, second] = lines(spy);
+    const everything = JSON.stringify([first, second]);
+    for (const secret of ['jane@', 'abc123def456ghi', '"rt"', '"np"', '"at"', 'xyz123']) expect(everything).not.toContain(secret);
+    expect(first.context).toEqual({ refreshToken: '[REDACTED]', newPassword: '[REDACTED]' });
+  });
+
+  it('hands errors to the reporter with scrubbed context, and a failing reporter never breaks the request', () => {
+    (process.env as Record<string, string | undefined>).NODE_ENV = 'production';
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const reported: unknown[] = [];
+    setErrorReporter((error, details) => reported.push({ error, details }));
+    const failure = new Error('boom');
+    new Logger({ module: 'm' }).error('It broke', failure, { password: 'p' });
+    new Logger().warn('Only a warning');
+    expect(reported).toEqual([{ error: failure, details: { message: 'It broke', context: { module: 'm', password: '[REDACTED]' } } }]);
+
+    setErrorReporter(() => { throw new Error('reporter down'); });
+    expect(() => new Logger().error('Still logged')).not.toThrow();
   });
 });
