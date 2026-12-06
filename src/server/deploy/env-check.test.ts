@@ -48,7 +48,7 @@ describe('the functions and the database', () => {
   });
 
   it('match in what is committed: vercel.json pins one region', () => {
-    expect(JSON.parse(readFileSync('vercel.json', 'utf8')).regions).toEqual(['iad1']);
+    expect(JSON.parse(readFileSync('vercel.json', 'utf8')).regions).toEqual(['dub1']);
   });
 });
 
