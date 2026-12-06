@@ -30,6 +30,28 @@ describe('rate limits in production', () => {
   });
 });
 
+describe('the functions and the database', () => {
+  const inRegion = (region: string) => ({ ...complete, DATABASE_URL: `libsql://inkwell-example.aws-${region}.turso.io` });
+
+  it('must be in the same region', () => {
+    expect(deployEnvProblems(inRegion('us-east-1'), ['iad1'])).toEqual([]);
+    expect(deployEnvProblems(inRegion('eu-west-1'), ['iad1'])).toEqual([expect.stringContaining('"regions": ["dub1"]')]);
+  });
+
+  it('are refused when vercel.json leaves the region to the dashboard, or spreads the functions out', () => {
+    expect(deployEnvProblems(inRegion('us-east-1'), [])).toEqual([expect.stringContaining('"regions": ["iad1"]')]);
+    expect(deployEnvProblems(inRegion('us-east-1'), ['iad1', 'fra1'])).toHaveLength(1);
+  });
+
+  it('are not checked when the hostname does not name its region', () => {
+    expect(deployEnvProblems(complete, [])).toEqual([]);
+  });
+
+  it('match in what is committed: vercel.json pins one region', () => {
+    expect(JSON.parse(readFileSync('vercel.json', 'utf8')).regions).toEqual(['iad1']);
+  });
+});
+
 describe('the deploy environment check', () => {
   it('accepts a complete production setup', () => {
     expect(deployEnvProblems(complete)).toEqual([]);

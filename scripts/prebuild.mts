@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { deployEnvProblems } from '../src/server/deploy/env-check.ts';
 import { migrateDatabase, run } from './db-config.mts';
 
@@ -13,7 +14,8 @@ await run(async () => {
   const target = process.env.VERCEL_ENV;
   if (!target && process.env.DEPLOY_CHECK !== '1') return;
 
-  const problems = deployEnvProblems(process.env);
+  const { regions } = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8')) as { regions?: string[] };
+  const problems = deployEnvProblems(process.env, regions ?? []);
   if (problems.length) {
     throw new Error(`This deploy is missing settings. Add them under Vercel → Settings → Environment Variables${target ? ` for ${target}` : ''}:\n  - ${problems.join('\n  - ')}`);
   }

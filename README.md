@@ -422,12 +422,24 @@ The app is hosted on Vercel, connected to this GitHub repository: each push to `
 
 ### One-time setup
 
-1. **Database:** create a Turso database. The deployed file system is read-only, so a SQLite file cannot work there. Its backups are Turso's point-in-time recovery; `npm run db:backup` is for local files only.
+1. **Database:** create a Turso database. The deployed file system is read-only, so a SQLite file cannot work there. Its backups are Turso's point-in-time recovery; `npm run db:backup` is for local files only. Production's is in `aws-us-east-1`, beside the functions, which `vercel.json` pins to Vercel's `iad1`: every signed-in request reads its session from the database. To move one, move both; the settings check refuses a deploy whose database hostname names a different region.
 2. **Vercel → Settings → Environment Variables**, for Production and for Preview: every setting `.env.example` marks as required in production. Give Preview its own database, so previews never change production data. On Vercel, `TRUSTED_PROXY_HOPS` is `1`.
 3. **Vercel → Settings → Domains:** add the public address and follow Vercel's DNS instructions. Set the same address as `APP_URL`, and as the repository variable `PRODUCTION_URL` (GitHub → Settings → Secrets and variables → Actions → Variables).
 4. **Vercel → Settings → Deployment Protection → Protection Bypass for Automation:** create a secret and save it in GitHub as the repository secret `VERCEL_AUTOMATION_BYPASS_SECRET`, so the smoke test can check protected previews.
 5. **Protect `main`:** `gh auth login`, then `npm run repo:protect`. It requires a pull request and the `Code Quality & Unit Tests` check for everyone, turns on secret scanning with push protection, and confirms the result. Then only code that passed CI reaches production.
 6. **Signing secrets:** generate `JWT_SECRET` and `API_SIGNING_SECRET` fresh for each environment (`node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`), never reuse one from a file or a test. Changing `JWT_SECRET` signs everyone out once; that is the cost of retiring one that may have leaked.
+7. **Uptime monitor:** nothing else watches production between deploys, and Vercel does not act on `/api/health`. In a free UptimeRobot or Better Stack account, add an HTTP monitor:
+
+   | Setting | Value |
+   |---|---|
+   | URL | `$PRODUCTION_URL/api/health` |
+   | Method | `GET`, no headers: the public answer is enough, so `HEALTH_CHECK_TOKEN` stays out of a third party's hands |
+   | Interval | 1–5 minutes, the shortest the plan allows |
+   | Timeout | 10 seconds |
+   | Up when | status `200` and the body contains `"status":"ok"` (a database outage answers `503` with `"degraded"`) |
+   | Alert | after 2 failed checks in a row, by email and, if offered, SMS or a phone app |
+
+   Then pause the database (or break `DATABASE_AUTH_TOKEN` on a preview) once to see the alert arrive.
 
 ### Rolling back
 
@@ -484,7 +496,7 @@ The app's limits stop abuse; only the providers can stop a bill. Menus change, s
 | Turso | Organization billing and usage settings | Alerts on rows read and written, and a spending limit |
 | Resend | Account usage and plan settings | A plan whose daily limit is above `EMAIL_DAILY_BUDGET`; watch bounce and complaint rates |
 | X | Developer portal, billing for the API | A credit or spending limit for the API |
-| Redis (Upstash or another host) | The database's budget or plan settings | A monthly budget |
+| Redis (Upstash or another host) | The database's budget or plan settings | A monthly budget, and a plan whose **connection limit** is well above the number of function instances at peak: each warm instance holds one connection. At the limit, new instances fall back to counting rate limits on their own, which weakens sign-in protection without an error a visitor would see. |
 
 ---
 
