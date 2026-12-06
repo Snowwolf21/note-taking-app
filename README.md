@@ -110,7 +110,7 @@ The root route composes the landing page, workspace shell, feature hooks, and sh
 | `POST /api/account/email-verification` | Email the signed-in user a new 6-digit verification code |
 | `POST /api/account/email-verification/confirm` | Verify the signed-in user's email with `{ code }` |
 
-Every `POST`, `PUT`, `PATCH` and `DELETE` under `/api` is refused with `403` when it comes from another site. If the session cannot be checked (for example, the database is down), routes answer `503` with `Retry-After` instead of treating the user as signed out. `GET /api/health` answers `{ status }` to everyone, and the full report (database, memory, environment) when called with `Authorization: Bearer $HEALTH_CHECK_TOKEN`.
+Every `POST`, `PUT`, `PATCH` and `DELETE` under `/api` is refused with `403` when it comes from another site. If the session cannot be checked (for example, the database is down), routes answer `503` with `Retry-After` instead of treating the user as signed out. `GET /api/health` checks the database (a query) and the rate-limit store (a Redis `PING`) on every call. It answers `200 { status: "ok" }`; `200 { status: "impaired" }` when Redis does not answer, or is missing in production (the site works, but rate limits are counted per instance); and `503 { status: "degraded" }` when the database does not answer. With `Authorization: Bearer $HEALTH_CHECK_TOKEN` it adds which service failed, memory and response time. What to do about each: [RUNBOOK.md](RUNBOOK.md).
 
 ---
 
@@ -390,6 +390,7 @@ For a SQLite file database (`DATABASE_URL=file:...`, or the default `prisma/dev.
 | Command | What it does |
 |---|---|
 | `npm run db:backup` | Copies the database into `BACKUP_DIR` while the app keeps running, checks the copy, writes a manifest (checksum, rows per table, applied migrations) and keeps the newest `BACKUP_KEEP` backups. |
+| `npm run db:export` | Copies a hosted Turso database (`DATABASE_URL`, read-only token in `DATABASE_AUTH_TOKEN`) into `BACKUP_DIR` as the same kind of backup, from one consistent read. The nightly **Production backup** workflow runs it, then the restore drill, then encrypts and stores the copy off-site. |
 | `npm run db:restore-drill` | Restores the newest backup into a scratch folder, checks it against its manifest and reads it with the app's database client. Fails loudly if anything is off. Touches nothing else. |
 | `npm run db:restore -- latest --yes` | Replaces the database with the newest backup (or name a backup file). Stop the app first. The replaced database is kept as `<db>.before-restore-<time>`. |
 
@@ -399,7 +400,7 @@ Schedule the backup and the restore test where the app runs, for example nightly
 0 3 * * * cd /srv/inkwell && npm run db:backup && npm run db:restore-drill && npm run db:cleanup
 ```
 
-Point `BACKUP_DIR` at another disk or synced storage: a backup on the same disk does not survive losing it. CI backs up and restores a freshly migrated database on every run. A remote libSQL/Turso database is backed up by the provider; the scripts refuse it, so enable point-in-time recovery there.
+Point `BACKUP_DIR` at another disk or synced storage: a backup on the same disk does not survive losing it. CI backs up and restores a freshly migrated database on every run. Production (Turso) has two independent backups: Turso's point-in-time recovery, and a nightly encrypted copy in a bucket with another provider (`.github/workflows/backup.yml`). Setting them up, restoring from either, and the restore practice: [RUNBOOK.md → Production backups](RUNBOOK.md#production-backups).
 
 ### Cleanup
 
@@ -408,6 +409,8 @@ Point `BACKUP_DIR` at another disk or synced storage: a backup on the same disk 
 ---
 
 ## 🚢 Deployment
+
+When something breaks in production, start at [RUNBOOK.md](RUNBOOK.md): site down, bad deploy, database restore, Redis down, a leaked secret, provider outages and error spikes, step by step.
 
 The app is hosted on Vercel, connected to this GitHub repository: each push to `main` deploys production, and each other branch or pull request gets a preview deployment with its own address.
 
@@ -420,6 +423,7 @@ The app is hosted on Vercel, connected to this GitHub repository: each push to `
 | Migrations | Before every **production** build | Brings the database up to date before the new code goes live. Preview builds never touch the database. |
 | Branch protection (`npm run repo:protect`) | Every merge to `main` | `main` accepts changes only through a pull request whose CI passed, from everyone including the owner, and refuses force pushes. The **Repo guard** workflow (`npm run repo:check`) turns red, daily and after each push, if that is ever switched off. |
 | Secret scanning | Every push, every CI run | GitHub refuses a push containing a known kind of credential. CI scans the full history for credential shapes and for hard-coded fallbacks such as `process.env.JWT_SECRET \|\| '…'`. The settings check refuses any signing secret ever published here (`src/server/deploy/published-secrets.ts`). |
+| Production backup (`.github/workflows/backup.yml`) | Nightly | Copies production out of Turso, proves the copy restores, encrypts it and stores it with another provider. Fails, and emails you, when a setting is missing or any step fails. |
 | Smoke test (`.github/workflows/deploy-check.yml`) | After every successful deploy | Checks the deployment from the outside: https with a valid certificate, `http://` redirecting to it, no redirect loops, no mixed content, and `/api/health` answering with its database. Run it yourself with `npm run smoke -- https://your-address`. |
 
 ### One-time setup
@@ -438,7 +442,7 @@ The app is hosted on Vercel, connected to this GitHub repository: each push to `
    | Method | `GET`, no headers: the public answer is enough, so `HEALTH_CHECK_TOKEN` stays out of a third party's hands |
    | Interval | 1–5 minutes, the shortest the plan allows |
    | Timeout | 10 seconds |
-   | Up when | status `200` and the body contains `"status":"ok"` (a database outage answers `503` with `"degraded"`) |
+   | Up when | status `200` and the body contains `"status":"ok"` (a database outage answers `503` `"degraded"`; Redis unreachable answers `200` `"impaired"`, which this also catches) |
    | Alert | after 2 failed checks in a row, by email and, if offered, SMS or a phone app |
 
    Then pause the database (or break `DATABASE_AUTH_TOKEN` on a preview) once to see the alert arrive.

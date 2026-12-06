@@ -121,6 +121,29 @@ async function getRedisClient() {
   return redisClient.isOpen ? redisClient : null;
 }
 
+export type RateLimitStoreHealth = 'healthy' | 'unhealthy' | 'not_configured';
+
+function withinTime<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`No answer within ${ms} ms`)), ms); });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * For /api/health: whether the shared rate-limit store answers. When it does not, the app keeps working but
+ * every instance counts on its own, so the limits on sign-in, email and publishing quietly multiply.
+ */
+export async function checkRateLimitStore(timeoutMs = 3_000): Promise<RateLimitStoreHealth> {
+  if (!redisClient) return 'not_configured';
+  try {
+    const client = await withinTime(getRedisClient(), timeoutMs);
+    if (!client) return 'unhealthy';
+    return (await withinTime(client.ping(), timeoutMs)) === 'PONG' ? 'healthy' : 'unhealthy';
+  } catch {
+    return 'unhealthy';
+  }
+}
+
 /**
  * Checks if a given request key is within the allowable rate limit.
  * Uses Redis distributed sliding-window if configured, otherwise falls back to in-memory sliding-window.

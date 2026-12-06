@@ -96,7 +96,8 @@ describe('backups', () => {
     expect(existsSync(path.join(backupDir, 'inkwell-20261201T030000Z.db.json'))).toBe(false);
   });
 
-  it('are only taken of local SQLite files; a remote database is left to its provider', () => {
+  it('are only taken of local SQLite files; a remote database is pointed to db:export', () => {
+    expect(() => databaseFilePath('libsql://notes.turso.io')).toThrow(/npm run db:export/);
     expect(() => databaseFilePath('libsql://notes.turso.io')).toThrow(BackupError);
     expect(databaseFilePath('file:prisma/dev.db')).toBe(path.resolve('prisma/dev.db'));
   });

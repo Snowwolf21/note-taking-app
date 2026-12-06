@@ -10,7 +10,8 @@ import { PrismaLibSql } from '@prisma/adapter-libsql';
  * Backups of a SQLite database file. Each backup is a consistent copy taken with `VACUUM INTO`, which is safe
  * while the app is running, plus a manifest that records what the copy should contain, so a restore can be checked.
  *
- * A remote libSQL/Turso database is backed up by its provider (point-in-time recovery), not by these functions.
+ * A remote libSQL/Turso database is first copied to a local file by export.ts (`npm run db:export`), then backed up
+ * and checked by these same functions.
  */
 
 export interface BackupManifest {
@@ -35,8 +36,7 @@ export class BackupError extends Error {
 export function databaseFilePath(databaseUrl: string): string {
   if (!databaseUrl.startsWith('file:')) {
     throw new BackupError(
-      'DATABASE_URL is not a local SQLite file. Remote libSQL/Turso databases are backed up by the provider: ' +
-      'enable point-in-time recovery there instead.',
+      'DATABASE_URL is not a local SQLite file. Back up a hosted libSQL/Turso database with `npm run db:export`.',
     );
   }
   return path.resolve(databaseUrl.slice('file:'.length));

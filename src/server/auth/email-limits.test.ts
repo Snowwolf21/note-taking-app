@@ -114,7 +114,9 @@ describe('requests that send email', () => {
     expect(refused.headers.get('Retry-After')).toBe('86400');
     expect(await db.user.count({ where: { email: 'person999@example.com' } })).toBe(0);
     expect((await signUp(1000, '198.51.100.7')).status).toBe(200);
-  });
+    // 21 sign-ups, each hashing a password for real: well under a second alone, but the full suite runs dozens
+    // of files at once and the default 5 s timed out there.
+  }, 30_000);
 
   it('answer a reset request the same way for a capped account and a missing one, so neither reveals the other', async () => {
     await signUp(1);

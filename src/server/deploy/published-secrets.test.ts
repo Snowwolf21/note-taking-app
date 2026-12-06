@@ -66,12 +66,24 @@ describe('published secrets', () => {
   });
 });
 
+/**
+ * Test values that have the shape of a credential but are not one, committed before tests built them from parts.
+ * Each is matched exactly, so a real credential of the same shape still fails the scan. Never add a value here
+ * without decoding it first: a JWT's three parts are base64url, and none of these is signed by any key.
+ */
+const KNOWN_FAKES = new Set([
+  // redact.test.ts in 15e450b: {"alg":"HS256"} . {"userId":"u1"} . the text "signature-value".
+  'eyJhbGciOiJIUzI1NiJ9.eyJ1c2VySWQiOiJ1MSJ9.c2lnbmF0dXJlLXZhbHVl',
+]);
+
 describe('the repository', () => {
   it.each(CREDENTIAL_SHAPES)('has never had %s committed, in any version of any file', (_kind, shape) => {
     // CI checks out the full history for this (fetch-depth: 0). A shallow copy still checks what it has.
     const added = git('log', '--all', '-p', '--no-color', '--format=', '--diff-filter=AM')
       .split('\n').filter(line => line.startsWith('+') && !line.startsWith('+++'));
-    const hits = added.filter(line => shape.test(line)).map(line => `${line.slice(0, 30)}…`);
+    const hits = added
+      .filter(line => { const found = line.match(shape); return found !== null && !KNOWN_FAKES.has(found[0]); })
+      .map(line => `${line.slice(0, 30)}…`);
     expect(hits).toEqual([]);
   });
 
