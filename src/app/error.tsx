@@ -1,5 +1,6 @@
 'use client';
 
+import { reportClientError } from '@/lib/client-error-reporting';
 import React, { useEffect } from 'react';
 import Link from 'next/link';
 import { RotateCcw, ArrowLeft, AlertCircle } from 'lucide-react';
@@ -15,6 +16,7 @@ export default function RouteError({
   useEffect(() => {
     // Keep error logging clean and unobtrusive
     console.error('Inkwell route error:', error);
+    reportClientError(error, { tags: { boundary: 'route', digest: error.digest } });
   }, [error]);
 
   return (

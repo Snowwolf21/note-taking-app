@@ -12,6 +12,9 @@ datasource db {
 model User {
   id                  String               @id @default(uuid())
   email               String               @unique
+  /// When the owner proved they receive mail at `email`. Until then, Google or LinkedIn sign-in with the same
+  /// address takes the account over instead of joining whoever registered it.
+  emailVerifiedAt     DateTime?
   passwordHash        String
   name                String?
   fontTheme           String               @default("sans") // "sans", "serif", "monospace"
@@ -22,6 +25,7 @@ model User {
   authSessions        AuthSession[]
   oauthIdentities     OAuthIdentity[]
   passwordResetTokens PasswordResetToken[]
+  emailVerification   EmailVerificationCode?
   linkedInConnection  LinkedInConnection?
   linkedInPosts       LinkedInPost[]
   socialAccounts      SocialAccount[]
@@ -53,6 +57,7 @@ model AuthSession {
   @@index([userId])
   @@index([familyId])
   @@index([lastActivityAt])
+  @@index([createdAt])
 }
 
 model UsedRefreshToken {
@@ -65,6 +70,7 @@ model UsedRefreshToken {
 
   @@index([familyId])
   @@index([userId])
+  @@index([expiresAt])
 }
 
 model Note {
@@ -113,6 +119,7 @@ model LinkedInPost {
   note           Note?    @relation(fields: [noteId], references: [id], onDelete: SetNull)
 
   @@index([userId, createdAt])
+  @@index([noteId])
 }
 
 model SocialAccount {
@@ -150,14 +157,50 @@ model SocialPost {
 
   @@unique([requestId, accountId])
   @@index([userId, createdAt])
+  @@index([noteId])
+  @@index([accountId])
 }
 
+/// One active reset code per email. `token` is the SHA-256 of a 6-digit code: codes repeat across people,
+/// so it is not unique on its own.
 model PasswordResetToken {
   id        String   @id @default(uuid())
-  email     String
-  token     String   @unique
+  email     String   @unique
+  token     String
   expiresAt DateTime
   createdAt DateTime @default(now())
   userId    String?
   user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+/// The code that proves the owner receives mail at their account's email. One active code per user.
+model EmailVerificationCode {
+  userId    String   @id
+  codeHash  String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+}
+
+/// One call to a paid service (an email sent, a post published), for `npm run usage:report`. No link to User,
+/// so the history of what was spent outlives deleted accounts; it is removed after 400 days.
+model UsageEvent {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  /// resend, x, linkedin, threads, facebook
+  provider  String
+  /// What the call was for: verification, password-reset, security-notice, publish
+  feature   String
+  userId    String?
+  /// Billable units, such as emails or posts. Usually 1.
+  units     Int      @default(1)
+  ok        Boolean
+
+  @@index([createdAt])
+  @@index([provider, feature, createdAt])
 }

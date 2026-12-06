@@ -44,6 +44,30 @@ test.describe('Trust: work is never lost or hidden', () => {
     await expect.poll(() => api.note('t')?.content).toContain('- [x] buy milk');
   });
 
+  test('a ticked checkbox shows a black tick that stands out in every theme', async ({ page, api }) => {
+    await openNote(page, 't');
+    const box = editor(page).getByRole('checkbox');
+    await box.click();
+    await expect.poll(() => api.note('t')?.content).toContain('- [x] buy milk'); // Saved, so the editor is settled.
+    await expect(box).toBeChecked();
+    for (const theme of ['dark', 'light', 'sepia', 'slate']) {
+      await page.evaluate((name) => { document.documentElement.dataset.theme = name; }, theme);
+      const style = await box.evaluate((element) => {
+        const computed = getComputedStyle(element);
+        return { image: computed.backgroundImage, fill: computed.backgroundColor };
+      });
+      expect(style.image, theme).toContain("stroke='%23000'");
+      // WCAG contrast of the black tick against the box's fill.
+      const channels = style.fill.match(/[\d.]+/g)!.map(Number);
+      const [r, g, b] = style.fill.startsWith('color(') ? channels : channels.map((value) => value / 255);
+      const linear = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+      const contrast = (0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b) + 0.05) / 0.05;
+      expect(contrast, `${theme}: tick contrast`).toBeGreaterThanOrEqual(4.5);
+      const area = (await box.boundingBox())!;
+      await page.screenshot({ path: `test-results/checkbox-${theme}.png`, clip: { x: area.x - 6, y: area.y - 6, width: 110, height: area.height + 12 } });
+    }
+  });
+
   test('a failed save is reported and recoverable after reload', async ({ page, api }) => {
     await openNote(page, 'a');
     api.failWrites = true;
@@ -101,6 +125,28 @@ test.describe('Trust: work is never lost or hidden', () => {
     await page.getByRole('dialog').getByRole('button', { name: 'Delete forever' }).click();
     await expect(page).toHaveURL(/\/trash$/);
     await expect.poll(() => api.note('a')).toBeUndefined();
+  });
+
+  test('a note deleted forever leaves nothing behind that can reopen it', async ({ page, api }) => {
+    api.note('a')!.deletedAt = new Date().toISOString();
+    await page.goto('/trash/a');
+    await page.getByLabel('Deleted note').getByRole('button', { name: 'Delete forever' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete forever' }).click();
+    await expect(page).toHaveURL(/\/trash$/);
+
+    // The server answers slowly, so anything shown at first comes from what the browser kept.
+    await page.route(/\/api\/(v2\/)?notes\/a$/, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await route.fallback();
+    });
+    await page.evaluate(() => {
+      history.pushState(null, '', '/trash/a');
+      dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await page.waitForTimeout(500);
+    await expect(page.getByLabel('Deleted note')).toHaveCount(0);
+    await expect(page.getByText('First note')).toHaveCount(0);
+    await expect(page.getByText(/couldn.t find this note/i)).toBeVisible();
   });
 
   test('an old link to a deleted note does not open it for editing', async ({ page, api }) => {
@@ -222,6 +268,18 @@ test.describe('Visual details', () => {
       { position: 'outside', type: 'none', task: true },
     ]);
   });
+
+  test('preview shows a ticked task with the same black tick, at full strength', async ({ page, api }) => {
+    api.notes.push(makeNote('d', 'Done', '- [x] shipped'));
+    await openNote(page, 'd');
+    await page.getByRole('button', { name: 'Preview note' }).click();
+    const box = page.locator('[aria-label="Note Editor View"] li input[type=checkbox]');
+    await expect(box).toBeChecked();
+    const style = await box.evaluate((element) => ({ image: getComputedStyle(element).backgroundImage, opacity: getComputedStyle(element).opacity }));
+    expect(style).toEqual({ image: expect.stringContaining("stroke='%23000'"), opacity: '1' });
+    const area = (await box.boundingBox())!;
+    await page.screenshot({ path: 'test-results/checkbox-preview.png', clip: { x: area.x - 6, y: area.y - 6, width: 110, height: area.height + 12 } });
+  });
 });
 
 test.describe('Guests', () => {
@@ -251,6 +309,8 @@ test.describe('Signing in with guest notes', () => {
     await page.getByRole('dialog').getByLabel('Email address').fill('new@example.com');
     await page.getByRole('dialog').getByLabel('Password').fill('longpassword1');
     await page.getByRole('dialog').locator('button[type=submit]').click();
+    // A new account is asked for the emailed code; it can be entered later.
+    await page.getByRole('dialog').getByRole('button', { name: 'Later' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
   };
 

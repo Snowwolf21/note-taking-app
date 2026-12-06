@@ -1,3 +1,6 @@
+import { redact, redactText } from './redact';
+import { currentRequestContext } from './request-context';
+
 /**
  * Production-ready zero-dependency structured logger for Inkwell.
  *
@@ -14,32 +17,22 @@ const LOG_LEVEL_PRIORITY: Record<LogLevel, number> = {
   error: 3,
 };
 
-const SENSITIVE_KEY_REGEX = /^(password|token|secret|authorization|cookie|pin|code|credit_card|auth_token)$/i;
-
 /**
- * Recursively redacts sensitive keys from log context.
+ * Kept for existing callers: the same scrubbing every log line and error report gets (see redact.ts).
  */
 export function sanitizeLogData<T>(data: T): T {
-  if (data === null || data === undefined) return data;
+  return redact(data);
+}
 
-  if (typeof data !== 'object') return data;
-
-  if (Array.isArray(data)) {
-    return data.map((item) => sanitizeLogData(item)) as unknown as T;
-  }
-
-  const cleaned: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
-    if (SENSITIVE_KEY_REGEX.test(key)) {
-      cleaned[key] = '[REDACTED]';
-    } else if (typeof value === 'object' && value !== null) {
-      cleaned[key] = sanitizeLogData(value);
-    } else {
-      cleaned[key] = value;
-    }
-  }
-
-  return cleaned as T;
+/**
+ * Where errors go besides the log: instrumentation.ts points this at Sentry when it is configured. It gets the
+ * original error, whose stack Sentry needs to group it, and the scrubbed context; Sentry's beforeSend
+ * (sentry-scrub.ts) scrubs the whole event before it leaves the server.
+ */
+export type ErrorReporter = (error: unknown, details: { message: string; context: LogContext }) => void;
+let errorReporter: ErrorReporter | undefined;
+export function setErrorReporter(reporter: ErrorReporter | undefined): void {
+  errorReporter = reporter;
 }
 
 export interface LogContext {
@@ -84,39 +77,40 @@ export class Logger {
     return targetPriority >= currentPriority;
   }
 
-  private formatError(error: unknown) {
+  /** The error as {name, message, stack}, scrubbed: a secret in a message or stack never reaches the log. */
+  private formatError(error: unknown): StructuredLogEntry['error'] {
+    if (error === undefined || error === null) return undefined;
     if (error instanceof Error) {
-      return {
-        name: error.name,
-        message: error.message,
-        stack: error.stack,
-      };
+      const { name, message, stack } = redact(error) as unknown as { name: string; message: string; stack?: string };
+      return { name, message, ...(stack ? { stack } : {}) };
     }
-    if (error && typeof error === 'object') {
-      return {
-        name: 'Error',
-        message: String((error as { message?: unknown }).message || JSON.stringify(error)),
-      };
+    if (typeof error === 'object') {
+      const cleaned = redact(error) as { message?: unknown };
+      return { name: 'Error', message: typeof cleaned.message === 'string' ? cleaned.message : JSON.stringify(cleaned) };
     }
-    if (typeof error === 'string') {
-      return {
-        name: 'Error',
-        message: error,
-      };
-    }
-    return undefined;
+    return { name: 'Error', message: redactText(String(error)) };
   }
 
   private write(level: LogLevel, message: string, context?: LogContext, error?: unknown) {
     if (!this.shouldLog(level)) return;
 
-    const mergedContext = {
+    // The request's own context first, so a value given here explicitly wins.
+    const mergedContext: LogContext = {
+      ...withoutUndefined(currentRequestContext()),
       ...this.baseContext,
       ...(context || {}),
     };
 
-    const sanitizedContext = sanitizeLogData(mergedContext);
-    const formattedError = error ? this.formatError(error) : undefined;
+    const sanitizedContext = redact(withoutUndefined(mergedContext));
+    message = redactText(message);
+    const formattedError = this.formatError(error);
+    if (level === 'error' && errorReporter) {
+      try {
+        errorReporter(error ?? new Error(message), { message, context: sanitizedContext });
+      } catch {
+        // Reporting must never break the request it is reporting on.
+      }
+    }
     const isProduction = process.env.NODE_ENV === 'production';
 
     if (isProduction) {
@@ -175,6 +169,10 @@ export class Logger {
       ...additionalContext,
     });
   }
+}
+
+function withoutUndefined<T extends object>(value: T | undefined): Partial<T> {
+  return Object.fromEntries(Object.entries(value ?? {}).filter(([, item]) => item !== undefined)) as Partial<T>;
 }
 
 export const logger = new Logger();

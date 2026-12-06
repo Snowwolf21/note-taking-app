@@ -6,6 +6,8 @@ import { logger } from './logger';
 interface RateLimitOptions {
   limit: number;
   windowMs: number;
+  /** Only report whether an attempt would be allowed, without counting one. */
+  peek?: boolean;
 }
 
 const checkRateLimitScript = `
@@ -14,12 +16,16 @@ const checkRateLimitScript = `
   local windowMs = tonumber(ARGV[2])
   local member = ARGV[3]
   local limit = tonumber(ARGV[4])
+  local peek = ARGV[5] == '1'
 
   redis.call('ZREMRANGEBYSCORE', key, '-inf', now - windowMs)
   local count = redis.call('ZCARD', key)
 
   if count >= limit then
     return 0
+  end
+  if peek then
+    return 1
   end
 
   redis.call('ZADD', key, now, member)
@@ -50,9 +56,16 @@ interface MemoryRateLimitBucket {
 }
 
 const memoryStore = new Map<string, MemoryRateLimitBucket>();
-let hasLoggedRedisNotice = false;
 
-function checkMemoryRateLimit(key: string, limit: number, windowMs: number): boolean {
+/** Forgets every in-memory count, so each test starts with fresh limits. */
+let hasLoggedRedisNotice = false;
+/** Forgets every in-memory count and the one-time Redis notice. For tests. */
+export function clearMemoryRateLimits() {
+  memoryStore.clear();
+  hasLoggedRedisNotice = false;
+}
+
+function checkMemoryRateLimit(key: string, limit: number, windowMs: number, peek = false): boolean {
   const now = Date.now();
   const bucket = memoryStore.get(key) ?? { timestamps: [], lastCleanup: now };
 
@@ -64,6 +77,7 @@ function checkMemoryRateLimit(key: string, limit: number, windowMs: number): boo
     memoryStore.set(key, bucket);
     return false;
   }
+  if (peek) return true;
 
   validTimestamps.push(now);
   bucket.timestamps = validTimestamps;
@@ -107,6 +121,29 @@ async function getRedisClient() {
   return redisClient.isOpen ? redisClient : null;
 }
 
+export type RateLimitStoreHealth = 'healthy' | 'unhealthy' | 'not_configured';
+
+function withinTime<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`No answer within ${ms} ms`)), ms); });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * For /api/health: whether the shared rate-limit store answers. When it does not, the app keeps working but
+ * every instance counts on its own, so the limits on sign-in, email and publishing quietly multiply.
+ */
+export async function checkRateLimitStore(timeoutMs = 3_000): Promise<RateLimitStoreHealth> {
+  if (!redisClient) return 'not_configured';
+  try {
+    const client = await withinTime(getRedisClient(), timeoutMs);
+    if (!client) return 'unhealthy';
+    return (await withinTime(client.ping(), timeoutMs)) === 'PONG' ? 'healthy' : 'unhealthy';
+  } catch {
+    return 'unhealthy';
+  }
+}
+
 /**
  * Checks if a given request key is within the allowable rate limit.
  * Uses Redis distributed sliding-window if configured, otherwise falls back to in-memory sliding-window.
@@ -125,11 +162,16 @@ export async function checkRateLimit(key: string, opts: RateLimitOptions): Promi
 
   // If Redis is not available, use the robust in-memory sliding-window limiter
   if (!client) {
-    if (!hasLoggedRedisNotice && process.env.NODE_ENV !== 'production') {
-      logger.info('REDIS_URL not set; using in-memory sliding-window limiter', { module: 'rate-limit' });
+    if (!hasLoggedRedisNotice) {
       hasLoggedRedisNotice = true;
+      if (process.env.NODE_ENV === 'production') {
+        // Each server instance would count on its own, so every limit is multiplied by the number running.
+        logger.error('Rate limits are not shared between instances: Redis is not configured or cannot be reached', undefined, { module: 'rate-limit', redisConfigured: Boolean(redisUrl) });
+      } else {
+        logger.info('REDIS_URL not set; using in-memory sliding-window limiter', { module: 'rate-limit' });
+      }
     }
-    return checkMemoryRateLimit(key, opts.limit, opts.windowMs);
+    return checkMemoryRateLimit(key, opts.limit, opts.windowMs, opts.peek);
   }
 
   const redisKey = `rate-limit:${createHash('sha256').update(key).digest('hex')}`;
@@ -140,6 +182,7 @@ export async function checkRateLimit(key: string, opts: RateLimitOptions): Promi
       String(opts.windowMs),
       randomUUID(),
       String(opts.limit),
+      opts.peek ? '1' : '0',
     ],
   });
 
@@ -147,37 +190,30 @@ export async function checkRateLimit(key: string, opts: RateLimitOptions): Promi
 }
 
 
+/** The key every client shares when its address cannot be trusted. */
+export const UNKNOWN_CLIENT = 'unknown-client';
+let hasWarnedAboutProxy = false;
+
 /**
- * Extract client IP securely.
- * Defends against client-side X-Forwarded-For spoofing:
- * 1. Checks trusted single-IP platform headers (cf-connecting-ip, x-real-ip).
- * 2. For multi-hop x-forwarded-for, selects the rightmost valid IP added by the upstream reverse proxy.
- * 3. Validates IP syntax to prevent cache-key injection.
+ * The client's IP address, for rate limiting.
+ *
+ * Any client can send `X-Forwarded-For`, and `next start` passes a client's header through unchanged, so the
+ * header is only trusted when `TRUSTED_PROXY_HOPS` says how many proxies in front of the app append to it.
+ * The client is then the address the outermost of them saw: that many entries from the right. Entries to its
+ * left were written by the client and are ignored.
+ *
+ * Without the setting, every client shares one key. Limits are then stricter, never bypassable.
  */
 export function getClientIp(req: Request): string {
-  // 1. Direct platform headers that cannot be spoofed by downstream clients
-  const cfConnectingIp = req.headers.get('cf-connecting-ip')?.trim();
-  if (cfConnectingIp && isIP(cfConnectingIp) && cfConnectingIp !== '::1' && cfConnectingIp !== '127.0.0.1') {
-    return cfConnectingIp;
-  }
-
-  const xRealIp = req.headers.get('x-real-ip')?.trim();
-  if (xRealIp && isIP(xRealIp) && xRealIp !== '::1' && xRealIp !== '127.0.0.1') {
-    return xRealIp;
-  }
-
-  // 2. X-Forwarded-For: select rightmost valid IP appended by trusted proxy hop
-  const forwarded = req.headers.get('x-forwarded-for');
-  if (forwarded) {
-    const hops = forwarded.split(',').map((h) => h.trim()).filter((h) => isIP(h));
-    // Find the rightmost non-loopback IP in the chain
-    for (let i = hops.length - 1; i >= 0; i--) {
-      const hop = hops[i];
-      if (hop !== '::1' && hop !== '127.0.0.1') {
-        return hop;
-      }
+  const hops = Number(process.env.TRUSTED_PROXY_HOPS ?? 0);
+  if (!Number.isSafeInteger(hops) || hops < 1) {
+    if (!hasWarnedAboutProxy && process.env.NODE_ENV === 'production') {
+      hasWarnedAboutProxy = true;
+      logger.warn('TRUSTED_PROXY_HOPS is not set, so all clients share one rate limit. Set it to the number of proxies in front of the app.', { module: 'rate-limit' });
     }
+    return UNKNOWN_CLIENT;
   }
-
-  return '127.0.0.1';
+  const entries = (req.headers.get('x-forwarded-for') ?? '').split(',').map((entry) => entry.trim()).filter(Boolean);
+  const client = entries[Math.max(0, entries.length - hops)];
+  return client && isIP(client) ? client : UNKNOWN_CLIENT;
 }

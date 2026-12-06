@@ -4,8 +4,9 @@ import { db } from '@/lib/db';
 import { getConfiguredSocialProviders } from '@/lib/social';
 import { logger } from '@/lib/logger';
 import { createErrorResponse } from '@/lib/api-response';
+import { withRequestContext } from '@/lib/request-context';
 
-export async function GET(request: Request) {
+async function handleGET(request: Request) {
   const requestId = request.headers.get('x-request-id') || undefined;
   const log = logger.child({ module: 'api/social/accounts', requestId });
 
@@ -42,3 +43,5 @@ export async function GET(request: Request) {
     return createErrorResponse('Could not load social destinations.', 500, requestId);
   }
 }
+
+export const GET = withRequestContext(handleGET);

@@ -96,3 +96,66 @@ test.describe('Account forms', () => {
     });
   }
 });
+
+test.describe('Email verification', () => {
+  test('a new account is asked for the emailed code, and a wrong code keeps the dialog open', async ({ page, api }) => {
+    api.signedIn = false;
+    await page.goto('/notes?modal=auth&mode=register');
+    await dialog(page).getByLabel('Email address').fill('new@example.com');
+    await dialog(page).getByLabel('Password').fill('longpassword1');
+    await dialog(page).getByRole('button', { name: 'Create account' }).click();
+
+    await expect(dialog(page).getByRole('heading', { name: 'Verify your email' })).toBeVisible();
+    await expect(dialog(page).getByText('test@example.com')).toBeVisible();
+    await dialog(page).getByLabel('Verification code').fill('000000');
+    await dialog(page).getByRole('button', { name: 'Verify email' }).click();
+    await expect(dialog(page).getByRole('alert')).toHaveText('Invalid or expired verification code.');
+
+    await dialog(page).getByRole('button', { name: 'Send a new code' }).click();
+    await expect(dialog(page).getByText('We sent a code to test@example.com.')).toBeVisible();
+    expect(api.verificationCodesSent).toBe(1);
+
+    await dialog(page).getByLabel('Verification code').fill('123456');
+    await dialog(page).getByRole('button', { name: 'Verify email' }).click();
+    await expect(dialog(page).getByText('Email verified. Thank you!')).toBeVisible();
+    await expect(dialog(page)).toHaveCount(0);
+    expect(api.emailVerified).toBe(true);
+  });
+
+  test('the account menu offers verification until the email is verified', async ({ page, api }) => {
+    api.emailVerified = false;
+    await page.goto('/notes');
+    await page.getByRole('button', { name: 'User profile and account options' }).click();
+    await page.getByRole('menuitem', { name: 'Verify email' }).or(page.getByRole('button', { name: 'Verify email' })).click();
+    await dialog(page).getByLabel('Verification code').fill('123456');
+    await dialog(page).getByRole('button', { name: 'Verify email' }).click();
+    await expect(dialog(page)).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'User profile and account options' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Change Password' }).or(page.getByRole('button', { name: 'Change Password' }))).toBeVisible();
+    await expect(page.getByText('Verify email')).toHaveCount(0);
+  });
+});
+
+test.describe('Password rule', () => {
+  test('sign-up and reset forms ask for 8 characters before sending anything', async ({ page, api }) => {
+    api.signedIn = false;
+    let sent = 0;
+    page.on('request', (request) => { if (request.method() === 'POST' && /\/api\/account/.test(request.url())) sent++; });
+
+    await page.goto('/notes?modal=auth&mode=register');
+    await dialog(page).getByLabel('Email address').fill('new@example.com');
+    await dialog(page).getByLabel('Password').fill('seven77');
+    await dialog(page).getByRole('button', { name: 'Create account' }).click();
+    await expect(dialog(page).getByText('Password must be at least 8 characters.')).toBeVisible();
+    expect(sent).toBe(0);
+
+    await openResetCode(page);
+    sent = 0;
+    await dialog(page).getByLabel('6-digit code').fill('123456');
+    await dialog(page).getByLabel('New password').fill('seven77');
+    await dialog(page).getByRole('button', { name: 'Save new password' }).click();
+    await expect(dialog(page).getByRole('alert')).toHaveText('Password must be at least 8 characters.');
+    expect(sent).toBe(0);
+  });
+});

@@ -1,5 +1,6 @@
 'use client';
 
+import { reportClientError } from '@/lib/client-error-reporting';
 import React, { useEffect } from 'react';
 import { RotateCcw, AlertCircle } from 'lucide-react';
 
@@ -12,6 +13,7 @@ export default function GlobalError({
 }) {
   useEffect(() => {
     console.error('Inkwell root layout error:', error);
+    reportClientError(error, { tags: { boundary: 'root', digest: error.digest } });
   }, [error]);
 
   return (

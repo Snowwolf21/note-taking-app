@@ -1,0 +1,32 @@
+name: Repo guard
+
+# Every push to main deploys to production, so main must only accept changes that passed CI. This turns red
+# if branch protection is ever switched off or loosened. It is not a pull request check on purpose: it checks
+# the repository's settings, not the code in the pull request.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  branch-protection:
+    name: main only accepts changes that passed CI
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      # The check has no dependencies, so nothing is installed.
+      - name: Check branch protection
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/repo-guard.mts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

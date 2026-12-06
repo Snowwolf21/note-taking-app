@@ -10,8 +10,10 @@ import {
   getSocialProviderConfig,
   parseSocialProvider,
 } from '@/lib/social';
+import { withRequestContext } from '@/lib/request-context';
+import { logger } from '@/lib/logger';
 
-export async function GET(
+async function handleGET(
   _request: Request,
   { params }: { params: Promise<{ provider: string }> }
 ) {
@@ -68,7 +70,9 @@ export async function GET(
     if (error instanceof LinkedInConfigurationError) {
       return NextResponse.json({ error: error.message }, { status: 503 });
     }
-    console.error(`Error starting ${provider} authorization:`, error);
+    logger.error(`Error starting ${provider} authorization`, error);
     return NextResponse.json({ error: 'Could not start social account authorization.' }, { status: 500 });
   }
 }
+
+export const GET = withRequestContext(handleGET);

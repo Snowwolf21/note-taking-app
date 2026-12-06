@@ -1,12 +1,34 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import { createNonce, errorReportOrigin, pageContentSecurityPolicy } from '@/lib/security-headers';
 
-// We run this middleware on all API endpoints for correlation and security
+// API endpoints, for correlation and security, and every page, for its Content-Security-Policy nonce.
+// Built files (_next/static, images) carry no scripts of their own and are left alone.
 export const config = {
   matcher: [
     '/api/:path*',
+    '/((?!api/|_next/static|_next/image|favicon\\.ico|.*\\.(?:png|jpe?g|gif|svg|webp|ico|txt|xml)$).*)',
   ],
 };
+
+/**
+ * A page gets its own nonce. Next.js reads it from the request's Content-Security-Policy and puts it on every
+ * script it renders; the layout reads x-nonce for the theme script. Anything else is refused by the browser.
+ */
+function pageWithNonce(request: NextRequest) {
+  const nonce = createNonce();
+  const policy = pageContentSecurityPolicy({
+    nonce,
+    dev: process.env.NODE_ENV === 'development',
+    errorReportOrigin: errorReportOrigin(process.env.NEXT_PUBLIC_SENTRY_DSN),
+  });
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set('x-nonce', nonce);
+  requestHeaders.set('content-security-policy', policy);
+  const response = NextResponse.next({ request: { headers: requestHeaders } });
+  response.headers.set('content-security-policy', policy);
+  return response;
+}
 
 // Custom helper to compute HMAC SHA-256 signature in the Edge runtime
 async function verifyHmacSignature(body: string, signature: string, secret: string): Promise<boolean> {
@@ -82,6 +104,7 @@ function isSameOriginRequest(request: NextRequest): boolean {
 export async function middleware(request: NextRequest) {
   const secret = process.env.API_SIGNING_SECRET;
   const path = request.nextUrl.pathname;
+  if (path !== '/api' && !path.startsWith('/api/')) return pageWithNonce(request);
   const requestId = request.headers.get('x-request-id') || crypto.randomUUID();
 
   const requestHeaders = new Headers(request.headers);

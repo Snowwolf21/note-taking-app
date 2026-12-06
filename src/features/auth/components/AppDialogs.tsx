@@ -2,7 +2,7 @@
 
 import { useRef } from 'react';
 import dynamic from 'next/dynamic';
-import type { AuthUser } from '@/store/useAppStore';
+import type { AuthModalView, AuthUser } from '@/store/useAppStore';
 
 const SettingsModal = dynamic(
   () => import('@/components/SettingsModal').then((module) => module.SettingsModal),
@@ -37,7 +37,7 @@ interface AppDialogsProps {
   colorTheme: string;
   fontTheme: string;
   isSettingsOpen: boolean;
-  authModal: { isOpen: boolean; view: 'login' | 'register' | 'changePassword' };
+  authModal: { isOpen: boolean; view: AuthModalView };
   isForgotPasswordOpen: boolean;
   noteToDeleteId: string | null;
   sessionExpired: boolean;

@@ -21,6 +21,13 @@ describe('Markdown survives opening and saving in the editor', () => {
     expect(open(markdown).getMarkdown().trim()).toBe(markdown);
   });
 
+  it('loads images lazily without changing the saved Markdown', () => {
+    const editor = open('text ![alt](https://x.com/a.png) more');
+    expect(editor.getHTML()).toMatch(/<img[^>]*loading="lazy"/);
+    expect(editor.getHTML()).toMatch(/<img[^>]*decoding="async"/);
+    expect(editor.getMarkdown().trim()).toBe('text ![alt](https://x.com/a.png) more');
+  });
+
   it('keeps tables as tables', () => {
     const editor = open('| a | b |\n|---|---|\n| 1 | **2** |');
     expect(editor.getHTML()).toContain('<table');

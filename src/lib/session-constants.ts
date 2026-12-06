@@ -10,3 +10,5 @@ export const REFRESH_TOKEN_MAX_AGE_SECONDS = SESSION_ABSOLUTE_TIMEOUT_DAYS * 24 
 export const TOKEN_COOKIE_NAME = 'auth_token';
 export const REFRESH_COOKIE_NAME = 'refresh_token';
 export const GUEST_COOKIE_NAME = 'guest_token';
+/** Set once and never renewed: a guest's notes are unreachable this long after their first visit. */
+export const GUEST_COOKIE_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;

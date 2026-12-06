@@ -10,7 +10,7 @@ import { EditorErrorBoundary } from '@/components/editor/EditorErrorBoundary';
 import { NoteUnavailable } from '@/components/editor/NoteUnavailable';
 import { LazyNoteEditor, LazyTrashedNote } from '@/features/notes/components/lazy-editor';
 import { Sidebar } from '@/components/Sidebar';
-import { useAppStore, type AuthUser } from '@/store/useAppStore';
+import { useAppStore, type AuthModalView, type AuthUser } from '@/store/useAppStore';
 import type { NotesView } from '@/lib/note-url';
 import { NoteNotFoundError, type NoteCounts, type SaveNotePayload } from '@/hooks/useNotes';
 
@@ -41,7 +41,7 @@ interface WorkspaceShellProps {
   onNewNote: () => void;
   onCloseNote: () => void;
   onOpenSettings: () => void;
-  onOpenAuth: (view?: 'login' | 'register' | 'changePassword') => void;
+  onOpenAuth: (view?: AuthModalView) => void;
   onLogout: () => void;
   onExitGuest: () => void;
   editorKey: string | null;

@@ -12,8 +12,11 @@ import {
 } from '@/lib/social';
 import { getLinkedInApiVersion } from '@/lib/linkedin';
 import { checkRateLimit } from '@/lib/rate-limit';
+import { recordPaidCall } from '@/server/usage/record';
+import { PUBLISH_LIMITS } from '@/lib/social-limits';
 import { logger } from '@/lib/logger';
 import { createErrorResponse } from '@/lib/api-response';
+import { withRequestContext } from '@/lib/request-context';
 
 const PublishSchema = z.object({
   noteId: z.string().uuid(),
@@ -61,7 +64,8 @@ async function publishToProvider(
     refreshTokenEncrypted: string | null;
     expiresAt: Date | null;
   },
-  commentary: string
+  commentary: string,
+  userId: string,
 ): Promise<string | null> {
   let accessToken = decryptAccessToken(account.accessTokenEncrypted);
   if (
@@ -219,6 +223,9 @@ async function publishToProvider(
     throw new Error('This social destination is not supported.');
   }
 
+  // The provider has answered: this is the call that counts against its quota or bill. Checks that fail
+  // before it (length limits, missing settings) never reach the provider and are not recorded.
+  await recordPaidCall({ provider, feature: 'publish', userId, ok: response.ok });
   if (!response.ok) return readProviderFailure(response, provider);
   if (provider === 'LINKEDIN') return response.headers.get('x-restli-id');
   let result: ProviderPostResponse;
@@ -242,7 +249,7 @@ async function readProviderFailure(response: Response, provider: string): Promis
   if (response.status === 429) {
     throw new Error(`${provider} rate-limited this publish request. Try again later.`);
   }
-  console.error(`${provider} publish request failed with status:`, response.status);
+  logger.error(`${provider} publish request failed with status`, undefined, { status: response.status });
   if (response.status >= 500) {
     throw Object.assign(
       new Error(`${provider} returned a server error. Check the profile before retrying.`),
@@ -252,7 +259,7 @@ async function readProviderFailure(response: Response, provider: string): Promis
   throw new Error(`${provider} could not publish this note.`);
 }
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const reqId = request.headers.get('x-request-id') || undefined;
   const log = logger.child({ module: 'api/social/publish', requestId: reqId });
 
@@ -267,17 +274,20 @@ export async function POST(request: Request) {
     return createErrorResponse('Sign in to publish to social networks.', 401, reqId);
   }
 
-  let allowed: boolean;
+  let refusedWindow: { limit: number; windowMs: number } | null = null;
   try {
-    allowed = await checkRateLimit(`social-publish:${user.id}`, { limit: 5, windowMs: 60_000 });
+    for (const [name, window] of [['minute', PUBLISH_LIMITS.perMinute], ['hour', PUBLISH_LIMITS.perHour]] as const) {
+      if (!(await checkRateLimit(`social-publish:${name}:${user.id}`, window))) { refusedWindow = window; break; }
+    }
   } catch (error) {
     log.error('Could not verify social publishing rate limit', error);
     return createErrorResponse('Publishing is unavailable because request protection could not be verified.', 503, reqId);
   }
-  if (!allowed) {
-    log.warn('Social publish rate limit triggered', { userId: user.id });
-    const res = createErrorResponse('Too many publish attempts. Try again in a minute.', 429, reqId);
-    res.headers.set('Retry-After', '60');
+  if (refusedWindow) {
+    log.warn('Social publish rate limit triggered', { userId: user.id, windowMs: refusedWindow.windowMs });
+    const hourly = refusedWindow.windowMs > 60_000;
+    const res = createErrorResponse(`Too many publish attempts. Try again in ${hourly ? 'an hour' : 'a minute'}.`, 429, reqId);
+    res.headers.set('Retry-After', String(refusedWindow.windowMs / 1000));
     return res;
   }
 
@@ -294,16 +304,28 @@ export async function POST(request: Request) {
 
   try {
     const [note, accounts] = await Promise.all([
-      db.note.findUnique({ where: { id: parsed.data.noteId } }),
+      db.note.findFirst({ where: { id: parsed.data.noteId, userId: user.id, deletedAt: null } }),
       db.socialAccount.findMany({
         where: { userId: user.id, id: { in: parsed.data.accountIds } },
       }),
     ]);
-    if (!note || note.userId !== user.id || note.deletedAt) {
+    if (!note) {
       return NextResponse.json({ error: 'Note not found.' }, { status: 404 });
     }
     if (accounts.length !== new Set(parsed.data.accountIds).size) {
       return NextResponse.json({ error: 'One or more selected social destinations are no longer connected.' }, { status: 409 });
+    }
+    // Counted from the posts themselves, so it holds across server instances and a refused request costs nothing.
+    // A repeated request (same requestId) only answers with what happened before: its posts are not new.
+    const [postedToday, alreadyAttempted] = await Promise.all([
+      db.socialPost.count({ where: { userId: user.id, createdAt: { gte: new Date(Date.now() - 24 * 60 * 60_000) } } }),
+      db.socialPost.count({ where: { userId: user.id, requestId: parsed.data.requestId } }),
+    ]);
+    if (postedToday + accounts.length - alreadyAttempted > PUBLISH_LIMITS.postsPerDay) {
+      const left = Math.max(0, PUBLISH_LIMITS.postsPerDay - postedToday);
+      const res = createErrorResponse(`You can publish ${PUBLISH_LIMITS.postsPerDay} posts a day; ${left} left today. Choose fewer accounts or try again tomorrow.`, 429, reqId);
+      res.headers.set('Retry-After', String(24 * 60 * 60));
+      return res;
     }
     const commentary = `${note.title.trim()}\n\n${markdownToPlainText(note.content)}`.trim();
     if (!note.title.trim() || !note.content.trim()) {
@@ -364,7 +386,7 @@ export async function POST(request: Request) {
       }
 
       try {
-        const postId = await publishToProvider(account.provider, account, commentary);
+        const postId = await publishToProvider(account.provider, account, commentary, user.id);
         await db.socialPost.update({
           where: { id: attempt.id },
           data: { status: 'PUBLISHED', providerPostId: postId },
@@ -391,7 +413,7 @@ export async function POST(request: Request) {
           data: { status },
         });
         if (unknownOutcome) {
-          console.error(`${account.provider} publish outcome is unknown:`, error);
+          logger.error(`${account.provider} publish outcome is unknown`, error);
         }
         return {
           accountId: account.id,
@@ -417,3 +439,5 @@ export async function POST(request: Request) {
     return createErrorResponse('Could not process the social publishing request.', 500, reqId);
   }
 }
+
+export const POST = withRequestContext(handlePOST);

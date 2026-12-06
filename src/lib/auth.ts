@@ -13,8 +13,10 @@ import {
   TOKEN_COOKIE_NAME,
   REFRESH_COOKIE_NAME,
   GUEST_COOKIE_NAME,
+  GUEST_COOKIE_MAX_AGE_SECONDS,
 } from './session-constants';
 import { logger } from './logger';
+import { setRequestUser } from './request-context';
 
 
 type RotationSuccess = {
@@ -54,12 +56,14 @@ export interface UserSession {
   name?: string | null;
   fontTheme: string;
   colorTheme: string;
+  /** Whether the owner has confirmed they receive mail at `email`. */
+  emailVerified: boolean;
 }
 
 /** Copies only the public fields, so the password hash can never reach a response. */
-function toUserSession(user: UserSession): UserSession {
+function toUserSession(user: Omit<UserSession, 'emailVerified'> & { emailVerifiedAt?: Date | null }): UserSession {
   const { id, email, name, fontTheme, colorTheme } = user;
-  return { id, email, name, fontTheme, colorTheme };
+  return { id, email, name, fontTheme, colorTheme, emailVerified: Boolean(user.emailVerifiedAt) };
 }
 
 function isSessionExpired(session: { createdAt: Date; lastActivityAt: Date }, now = Date.now()): boolean {
@@ -95,7 +99,7 @@ export async function getOrCreateGuestId(): Promise<string> {
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
       path: '/',
-      maxAge: 60 * 60 * 24 * 30, // 1 month
+      maxAge: GUEST_COOKIE_MAX_AGE_SECONDS,
     });
   }
   return guestId;
@@ -440,7 +444,14 @@ async function renewCurrentUser(refreshToken: string): Promise<UserSession | nul
  * Call from route handlers only: it may renew the session, which sets cookies.
  * Returns null when no one is signed in, and throws AuthUnavailableError when that cannot be checked.
  */
+/** The signed-in user, if any. Also tells the request's log context whose request this is. */
 export async function getCurrentUser(): Promise<UserSession | null> {
+  const user = await resolveCurrentUser();
+  setRequestUser(user?.id);
+  return user;
+}
+
+async function resolveCurrentUser(): Promise<UserSession | null> {
   try {
     const cookieStore = await cookies();
     const now = new Date();

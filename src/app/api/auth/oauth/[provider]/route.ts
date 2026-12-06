@@ -4,8 +4,10 @@ import {
   OAuthConfigurationError,
   startAuthOAuth,
 } from '@/lib/auth-oauth';
+import { withRequestContext } from '@/lib/request-context';
+import { logger } from '@/lib/logger';
 
-export async function GET(
+async function handleGET(
   _request: Request,
   { params }: { params: Promise<{ provider: string }> },
 ) {
@@ -19,7 +21,9 @@ export async function GET(
     if (error instanceof OAuthConfigurationError) {
       return NextResponse.json({ error: error.message }, { status: 503 });
     }
-    console.error('Could not start social sign-in:', error);
+    logger.error('Could not start social sign-in', error);
     return NextResponse.json({ error: 'Could not start social sign-in.' }, { status: 500 });
   }
 }
+
+export const GET = withRequestContext(handleGET);

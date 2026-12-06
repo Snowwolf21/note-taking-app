@@ -11,7 +11,11 @@ vi.mock('next/headers', () => ({
     set: (name: string, value: string) => { jar.set(name, value); },
   }),
 }));
-vi.mock('@/lib/email', () => ({ sendPasswordResetEmail: async () => ({ success: true }) }));
+vi.mock('@/lib/email', () => ({
+  sendPasswordResetEmail: async () => ({ success: true }),
+  sendEmailVerificationCode: async () => ({ success: true }),
+  sendPasswordChangedEmail: async () => ({ success: true }),
+}));
 
 let removeDatabase: () => void;
 let db: typeof import('@/lib/db')['db'];

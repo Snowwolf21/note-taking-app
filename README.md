@@ -18,6 +18,7 @@ A full-stack note-taking web application built with **Next.js 15**, **React 19**
 - ✅ Rich-text editing (TipTap) stored as Markdown, with a preview mode
 - ✅ User authentication: Register, Login, Logout
 - ✅ Forgot password / Reset password flow (secure 6-digit PIN)
+- ✅ Email verification with a 6-digit code, and an email to the owner whenever their password changes
 - ✅ Multi-destination social publishing to Facebook Pages, X, LinkedIn, and Threads (requires per-provider access and app credentials)
 - ✅ Guest mode with demo notes (no sign-in required)
 - ✅ Fully responsive: Mobile, Tablet, Desktop
@@ -106,8 +107,10 @@ The root route composes the landing page, workspace shell, feature hooks, and sh
 | `PUT /api/account/password` | Change the password with `{ currentPassword, newPassword }` |
 | `POST /api/account/password-reset` | Email a 6-digit reset code |
 | `POST /api/account/password-reset/confirm` | Set a new password with `{ email, code, newPassword }` |
+| `POST /api/account/email-verification` | Email the signed-in user a new 6-digit verification code |
+| `POST /api/account/email-verification/confirm` | Verify the signed-in user's email with `{ code }` |
 
-Every `POST`, `PUT`, `PATCH` and `DELETE` under `/api` is refused with `403` when it comes from another site. If the session cannot be checked (for example, the database is down), routes answer `503` with `Retry-After` instead of treating the user as signed out. `GET /api/health` answers `{ status }` to everyone, and the full report (database, memory, environment) when called with `Authorization: Bearer $HEALTH_CHECK_TOKEN`.
+Every `POST`, `PUT`, `PATCH` and `DELETE` under `/api` is refused with `403` when it comes from another site. If the session cannot be checked (for example, the database is down), routes answer `503` with `Retry-After` instead of treating the user as signed out. `GET /api/health` checks the database (a query) and the rate-limit store (a Redis `PING`) on every call. It answers `200 { status: "ok" }`; `200 { status: "impaired" }` when Redis does not answer, or is missing in production (the site works, but rate limits are counted per instance); and `503 { status: "degraded" }` when the database does not answer. With `Authorization: Bearer $HEALTH_CHECK_TOKEN` it adds which service failed, memory and response time. What to do about each: [RUNBOOK.md](RUNBOOK.md).
 
 ---
 
@@ -202,7 +205,8 @@ The two panels mirror each other's visibility condition exactly. `onBackMobile` 
 
 ```
 Register → hashPassword (bcrypt, 10 rounds)
-         → db.user.create
+         → db.user.create (email not yet verified)
+         → email a 6-digit verification code (30 minutes)
          → signToken (HS256 JWT, 1-day expiry)
          → setAuthCookie (httpOnly, sameSite: lax, secure in production)
 
@@ -226,7 +230,11 @@ Request  → cookies().get('auth_token')
 | Generic login error message | `"Invalid email or password"` whether email or password is wrong — prevents email enumeration attacks. |
 | `randomInt` from Node `crypto` | Cryptographically secure random reset PINs — not predictable like `Math.random()`. |
 | 10-minute reset PIN expiry | Short window limits brute-force attack surface on password reset codes. |
-| Rate limiting (10 req/min per IP) | Auth endpoints are rate-limited via `lib/rate-limit.ts`. Applies to login, register, forgot-password, reset-password. |
+| Rate limiting (10 req/min per IP) | Auth endpoints are rate-limited via `lib/rate-limit.ts`. Applies to login, register, forgot-password, reset-password and email verification. The client IP comes from `X-Forwarded-For` only when `TRUSTED_PROXY_HOPS` is set; otherwise every client shares one limit. |
+| Per-email limits | Whatever IPs the requests come from: 10 wrong passwords per email per 15 minutes pause sign-in to it, 3 reset codes per email per 15 minutes, 5 guesses per reset or verification code. |
+| Password rule | At least 8 characters and at most 72 bytes, since bcrypt ignores anything after 72 bytes. The same rule is checked in the forms and by the API. |
+| Email verification | A Google or LinkedIn sign-in for an email whose account was never verified takes that account over: its password is replaced, every session ends and the address is told. A verified account is linked as is. Completing a password reset also verifies the email. |
+| Password change notices | The owner is emailed when their password is changed, reset, or replaced by a Google/LinkedIn sign-in. |
 
 ---
 
@@ -315,7 +323,7 @@ WCAG 2.1 Level AA requires full keyboard operability for all functionality. Scre
 
 ### Prerequisites
 
-- Node.js 18+
+- Node.js 24 (the database scripts run TypeScript directly; CI and Vercel use Node 24)
 - npm 9+
 
 ### Installation
@@ -328,17 +336,17 @@ cd note-taking-app
 # 2. Install dependencies
 npm install
 
-# 3. Configure the database, secrets, and Redis connection in .env.local
-echo "JWT_SECRET=$(node -e "console.log(require('crypto').randomBytes(48).toString('hex'))")" > .env.local
-echo "REDIS_URL=redis://localhost:6379" >> .env.local
+# 3. Copy the settings template and fill in at least JWT_SECRET and API_SIGNING_SECRET
+cp .env.example .env.local
 
-# 4. Apply the SQL migrations to the configured database, then start Redis and the app
+# 4. Create or update the database (prisma/dev.db unless DATABASE_URL says otherwise), then start the app
+npm run db:migrate
 npm run dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000).
 
-The app starts in guest mode and seeds demo notes automatically on first load. Apply the initial migration and each feature migration in order to the configured database. Prisma Client does not create tables automatically; for a libSQL/Turso URL, apply the SQL using the database provider's SQL interface.
+The app starts in guest mode and seeds demo notes automatically on first load. `npm run db:migrate` applies the checked-in migrations to any libSQL database, a local file or a hosted Turso one, and records them where `prisma migrate` expects them.
 
 ### Environment Variables
 
@@ -347,7 +355,8 @@ The app starts in guest mode and seeds demo notes automatically on first load. A
 | `JWT_SECRET` | ✅ Yes | Min 32-character random string for signing JWT tokens. **Never commit this to version control.** |
 | `DATABASE_URL` | Optional locally; required for a remote database | SQLite file URL or libSQL/Turso connection URL. When omitted, the app uses `prisma/dev.db`. |
 | `DATABASE_AUTH_TOKEN` | Required for authenticated remote libSQL/Turso databases | Authentication token for the configured database. |
-| `REDIS_URL` | ✅ Yes for rate-limited auth and LinkedIn publishing | Redis connection URL for the shared, atomic rate limiter (for example, `redis://localhost:6379`). Protected requests fail closed if Redis is unavailable. |
+| `REDIS_URL` | ✅ Yes in production, for rate limits on sign-in, notes and publishing | Redis connection URL for the shared, atomic rate limiter (for example, `redis://localhost:6379`). Required for production deploys (the settings check refuses one without it); use a `rediss://` (TLS) address. Without it, or when Redis cannot be reached, each server instance counts on its own and the app logs an error. |
+| `EMAIL_DAILY_BUDGET` | Optional (default 300) | Most emails the app sends in a day, all kinds together; set it below your Resend plan's daily limit. Each address also receives at most 5 a day, and one network address can make at most 20 requests that send email a day. Password-change notices are never held back. |
 | `APP_URL` | Required for social publishing | Canonical app origin (for example, `https://notes.example.com`). |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Optional; required for Google sign-in | Google OAuth web application credentials; callback: `${APP_URL}/api/auth/oauth/google/callback`. |
 | `LINKEDIN_CLIENT_ID` | Required for LinkedIn | LinkedIn developer app client ID. |
@@ -361,13 +370,150 @@ The app starts in guest mode and seeds demo notes automatically on first load. A
 | `X_CLIENT_SECRET` | Optional for public PKCE clients | X OAuth client secret, if the registered app is confidential. |
 | `THREADS_APP_ID` / `THREADS_APP_SECRET` | Required for Threads | Meta Threads app credentials. |
 | `THREADS_GRAPH_VERSION` | Required for Threads | Supported Threads Graph API version in `vNN.N` format. |
+| `BACKUP_DIR` | Optional | Where `npm run db:backup` writes backups. Defaults to `./backups` (git-ignored); use another disk in production. |
+| `BACKUP_KEEP` | Optional | How many backups to keep. Defaults to 14. |
 | `HEALTH_CHECK_TOKEN` | Optional | Bearer token that unlocks the detailed `/api/health` report for monitoring. Without it, the endpoint only reports `{ status }`. |
+| `NEXT_PUBLIC_SENTRY_DSN` | Recommended in production | Turns on error tracking: browser crashes, errors caught by the error boundaries, unhandled server errors, and everything logged with `logger.error`. Without it nothing is sent. |
+| `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT` | With the DSN | Build-time only: upload source maps to Sentry, then delete the browser's copies so the site never serves them. |
+| `TRUSTED_PROXY_HOPS` | Required in production | How many proxies in front of the app append to `X-Forwarded-For` (1 for a single reverse proxy or most hosts, 2 for a CDN in front of a load balancer). Without it, every client shares one rate limit. The app must not be reachable without going through them. |
 
 ---
 
 ## 📁 Data Storage
 
 Prisma persists users, notes, drafts, password reset tokens, LinkedIn connections, and publish-attempt records in the SQLite/libSQL database configured by `DATABASE_URL`. When it is unset, local development uses `prisma/dev.db`. Apply the checked-in Prisma migrations before starting the application, including the note-draft and LinkedIn migrations.
+
+### Backups
+
+For a SQLite file database (`DATABASE_URL=file:...`, or the default `prisma/dev.db`):
+
+| Command | What it does |
+|---|---|
+| `npm run db:backup` | Copies the database into `BACKUP_DIR` while the app keeps running, checks the copy, writes a manifest (checksum, rows per table, applied migrations) and keeps the newest `BACKUP_KEEP` backups. |
+| `npm run db:export` | Copies a hosted Turso database (`DATABASE_URL`, read-only token in `DATABASE_AUTH_TOKEN`) into `BACKUP_DIR` as the same kind of backup, from one consistent read. The nightly **Production backup** workflow runs it, then the restore drill, then encrypts and stores the copy off-site. |
+| `npm run db:restore-drill` | Restores the newest backup into a scratch folder, checks it against its manifest and reads it with the app's database client. Fails loudly if anything is off. Touches nothing else. |
+| `npm run db:restore -- latest --yes` | Replaces the database with the newest backup (or name a backup file). Stop the app first. The replaced database is kept as `<db>.before-restore-<time>`. |
+
+Schedule the backup and the restore test where the app runs, for example nightly with cron:
+
+```
+0 3 * * * cd /srv/inkwell && npm run db:backup && npm run db:restore-drill && npm run db:cleanup
+```
+
+Point `BACKUP_DIR` at another disk or synced storage: a backup on the same disk does not survive losing it. CI backs up and restores a freshly migrated database on every run. Production (Turso) has two independent backups: Turso's point-in-time recovery, and a nightly encrypted copy in a bucket with another provider (`.github/workflows/backup.yml`). Setting them up, restoring from either, and the restore practice: [RUNBOOK.md → Production backups](RUNBOOK.md#production-backups).
+
+### Cleanup
+
+`npm run db:cleanup` removes rows nobody can use any more: refresh tokens and reset codes past their expiry, sessions past the 15-minute idle or 7-day absolute limit, and the notes of guests whose 30-day guest cookie has expired (their first note is over 31 days old). Account notes are never touched. Add `-- --dry-run` to see the counts without deleting anything.
+
+---
+
+## 🚢 Deployment
+
+When something breaks in production, start at [RUNBOOK.md](RUNBOOK.md): site down, bad deploy, database restore, Redis down, a leaked secret, provider outages and error spikes, step by step.
+
+The app is hosted on Vercel, connected to this GitHub repository: each push to `main` deploys production, and each other branch or pull request gets a preview deployment with its own address.
+
+### What protects a deploy
+
+| Step | Where | What it stops |
+|---|---|---|
+| CI (`.github/workflows/ci.yml`) | Every push and pull request | Installs strictly with `npm ci` (a stale lockfile or a dependency conflict fails here, not on Vercel), then typecheck, lint, unit tests, a backup and restore drill, the production build, and the browser tests against that build. |
+| Settings check (`npm run prebuild`) | Before every Vercel build | Stops a deploy that is missing a setting and lists what to add. It reads only Vercel's settings, never a local `.env.local`. |
+| Migrations | Before every **production** build | Brings the database up to date before the new code goes live. Preview builds never touch the database. |
+| Branch protection (`npm run repo:protect`) | Every merge to `main` | `main` accepts changes only through a pull request whose CI passed, from everyone including the owner, and refuses force pushes. The **Repo guard** workflow (`npm run repo:check`) turns red, daily and after each push, if that is ever switched off. |
+| Secret scanning | Every push, every CI run | GitHub refuses a push containing a known kind of credential. CI scans the full history for credential shapes and for hard-coded fallbacks such as `process.env.JWT_SECRET \|\| '…'`. The settings check refuses any signing secret ever published here (`src/server/deploy/published-secrets.ts`). |
+| Production backup (`.github/workflows/backup.yml`) | Nightly | Copies production out of Turso, proves the copy restores, encrypts it and stores it with another provider. Fails, and emails you, when a setting is missing or any step fails. |
+| Smoke test (`.github/workflows/deploy-check.yml`) | After every successful deploy | Checks the deployment from the outside: https with a valid certificate, `http://` redirecting to it, no redirect loops, no mixed content, and `/api/health` answering with its database. Run it yourself with `npm run smoke -- https://your-address`. |
+
+### One-time setup
+
+1. **Database:** create a Turso database. The deployed file system is read-only, so a SQLite file cannot work there. Its backups are Turso's point-in-time recovery; `npm run db:backup` is for local files only. Production's is in `aws-us-east-1`, beside the functions, which `vercel.json` pins to Vercel's `iad1`: every signed-in request reads its session from the database. To move one, move both; the settings check refuses a deploy whose database hostname names a different region.
+2. **Vercel → Settings → Environment Variables**, for Production and for Preview: every setting `.env.example` marks as required in production. Give Preview its own database, so previews never change production data. On Vercel, `TRUSTED_PROXY_HOPS` is `1`.
+3. **Vercel → Settings → Domains:** add the public address and follow Vercel's DNS instructions. Set the same address as `APP_URL`, and as the repository variable `PRODUCTION_URL` (GitHub → Settings → Secrets and variables → Actions → Variables).
+4. **Vercel → Settings → Deployment Protection → Protection Bypass for Automation:** create a secret and save it in GitHub as the repository secret `VERCEL_AUTOMATION_BYPASS_SECRET`, so the smoke test can check protected previews.
+5. **Protect `main`:** `gh auth login`, then `npm run repo:protect`. It requires a pull request and the `Code Quality & Unit Tests` check for everyone, turns on secret scanning with push protection, and confirms the result. Then only code that passed CI reaches production.
+6. **Signing secrets:** generate `JWT_SECRET` and `API_SIGNING_SECRET` fresh for each environment (`node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`), never reuse one from a file or a test. Changing `JWT_SECRET` signs everyone out once; that is the cost of retiring one that may have leaked.
+7. **Uptime monitor:** nothing else watches production between deploys, and Vercel does not act on `/api/health`. In a free UptimeRobot or Better Stack account, add an HTTP monitor:
+
+   | Setting | Value |
+   |---|---|
+   | URL | `$PRODUCTION_URL/api/health` |
+   | Method | `GET`, no headers: the public answer is enough, so `HEALTH_CHECK_TOKEN` stays out of a third party's hands |
+   | Interval | 1–5 minutes, the shortest the plan allows |
+   | Timeout | 10 seconds |
+   | Up when | status `200` and the body contains `"status":"ok"` (a database outage answers `503` `"degraded"`; Redis unreachable answers `200` `"impaired"`, which this also catches) |
+   | Alert | after 2 failed checks in a row, by email and, if offered, SMS or a phone app |
+
+   Then pause the database (or break `DATABASE_AUTH_TOKEN` on a preview) once to see the alert arrive.
+
+8. **Error tracking:** create a Sentry project (platform: Next.js) and set the four `SENTRY` settings above for Production and Preview. Then:
+   - **Alerts → Create Alert → Issues:** "A new issue is created" and "An issue is seen more than 10 times in 1 hour", each notifying you by email (and Slack or the phone app, if you use them). Filter by `environment:production` so previews do not page you.
+   - **Settings → Security & Privacy:** turn on *Data Scrubber* and *Use Default Scrubbers*, and *Prevent Storing of IP Addresses*. The app already scrubs every event before it is sent (`src/lib/redact.ts`); this is a second net.
+   - Check it works: on a preview, open the browser console and run `setTimeout(() => { throw new Error('Sentry test') })`. The error should appear in Sentry within a minute, with readable file names.
+
+### Logs and error reports
+
+Server code logs through `src/lib/logger.ts`, never `console` (`src/lib/server-logging.test.ts` fails otherwise). Each line is one JSON object: `timestamp`, `level`, `message`, and a `context` that includes `requestId`, `route`, `method` and, once the session is checked, `userId`, with no code passing them by hand (`src/lib/request-context.ts`). `logger.error` also reports to Sentry.
+
+Nothing secret or personal leaves the app in a log line or an error report. `src/lib/redact.ts` checks every field name (anything containing `password`, `token`, `secret`, `apikey`, `authorization`, `cookie`, `signature` and similar is replaced) and every piece of text, whatever its field (JSON Web Tokens, `Bearer` values, credentials in URLs, secret query parameters, provider keys, card numbers and email addresses are replaced). Error messages and stack traces go through the same check. Sentry events additionally lose their cookies, and their user is reduced to an id.
+
+### Rolling back
+
+Each release that passed CI and the smoke test is tagged (`git tag v0.1.0 && git push origin v0.1.0`), so the last good version is easy to find: its deployment is the one built from that tag's commit.
+
+Vercel keeps every deployment. To return production to an earlier one:
+
+- **Dashboard:** Vercel → Deployments → the last good production deployment → ⋯ → **Instant Rollback**.
+- **Command line:** `npx vercel rollback <deployment-url>`, or `npx vercel rollback` for the previous one.
+
+Then run `npm run smoke -- $PRODUCTION_URL`. After a rollback, new pushes to `main` still build, but none goes live until you promote one (⋯ → **Promote**).
+
+A rollback brings back old code but keeps the current database. That is safe because migrations only add: `src/server/maintenance/migrations.test.ts` fails any migration that drops, retypes or requires a column the previous deploy relies on. The one exception is recorded there: never roll back past the first deploy that includes `20261015055001_add_refresh_token_rotation`, because older code cannot sign anyone in on that schema.
+
+Practise once after the first good deploy: deploy a harmless change, roll back to the deployment before it, run the smoke test, then promote the newest deployment again.
+
+---
+
+## 💸 Costs and usage
+
+The app pays for email (Resend), posts to X, database reads and writes (Turso), Redis and hosting (Vercel). LinkedIn, Threads and Facebook have quotas but no charges.
+
+### Limits in the app
+
+| What | Limit |
+|---|---|
+| Emails to one address | 5 a day, all kinds together |
+| Requests that send email (sign-up, forgot password, resend code) | 20 a day per network address, plus 10 a minute each |
+| All email | `EMAIL_DAILY_BUDGET` a day (default 300); password-change notices always go out |
+| Note writes | 240 a minute per owner, 600 per network address; guests create 100 notes an hour per address and keep at most 200 |
+| Publishing | 5 requests a minute and 20 an hour per user; 50 posts a day per user, one per account published to |
+
+In production these are shared between server instances through `REDIS_URL` (a `rediss://` address), which the deploy settings check requires. The daily post limit is counted from the posts themselves, so it holds even without Redis.
+
+### What is being spent
+
+Every call that reaches a paid provider is recorded (table `UsageEvent`, kept 400 days) and logged as `event: paid_call`. To see calls, failures and cost by feature, and per account per month:
+
+```bash
+npm run usage:report                 # last 30 days, local database
+npm run usage:report -- --days 7
+DATABASE_URL=libsql://… DATABASE_AUTH_TOKEN=… USAGE_PRICE_RESEND=0.0004 npm run usage:report   # production
+```
+
+Set `USAGE_PRICE_<PROVIDER>` (US dollars per unit, from your plan) to turn counts into cost; the report lists any provider still unpriced.
+
+### Caps to set with each provider
+
+The app's limits stop abuse; only the providers can stop a bill. Menus change, so look for these in each provider's billing settings. Set them once, and note here what you set:
+
+| Provider | Where | Set |
+|---|---|---|
+| Vercel | Team settings → Billing → Spend Management (Pro plan) | A monthly amount, with alerts and pausing the project when it is reached |
+| Turso | Organization billing and usage settings | Alerts on rows read and written, and a spending limit |
+| Resend | Account usage and plan settings | A plan whose daily limit is above `EMAIL_DAILY_BUDGET`; watch bounce and complaint rates |
+| X | Developer portal, billing for the API | A credit or spending limit for the API |
+| Redis (Upstash or another host) | The database's budget or plan settings | A monthly budget, and a plan whose **connection limit** is well above the number of function instances at peak: each warm instance holds one connection. At the limit, new instances fall back to counting rate limits on their own, which weakens sign-in protection without an error a visitor would see. |
 
 ---
 
