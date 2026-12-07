@@ -10,9 +10,9 @@ import {
   listBackups,
   pruneBackups,
   restoreBackup,
-  restoreDrill,
   verifyBackup,
 } from './backup';
+import { restoreDrill } from './restore-drill';
 
 let removeDatabase: () => void;
 let db: typeof import('@/lib/db')['db'];

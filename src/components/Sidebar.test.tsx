@@ -41,17 +41,13 @@ describe('Sidebar Component - User Button & Profile Popup', () => {
   });
 
   afterEach(() => {
-    act(() => {
-      root.unmount();
-    });
+    act(() => { root.unmount(); });
     container.remove();
     vi.restoreAllMocks();
   });
 
   it('renders user trigger button with user initials and name when authenticated', () => {
-    act(() => {
-      root.render(<Sidebar {...defaultProps} />);
-    });
+    act(() => { root.render(<Sidebar {...defaultProps} />); });
 
     const triggerButton = container.querySelector('button[aria-label="User profile and account options"]');
     expect(triggerButton).not.toBeNull();
@@ -61,17 +57,13 @@ describe('Sidebar Component - User Button & Profile Popup', () => {
   });
 
   it('toggles the profile popup menu when the user button is clicked', () => {
-    act(() => {
-      root.render(<Sidebar {...defaultProps} />);
-    });
+    act(() => { root.render(<Sidebar {...defaultProps} />); });
 
     const triggerButton = container.querySelector('button[aria-label="User profile and account options"]') as HTMLButtonElement;
     expect(container.querySelector('[role="menu"]')).toBeNull();
 
     // Click to open
-    act(() => {
-      triggerButton.click();
-    });
+    act(() => { triggerButton.click(); });
 
     const menu = container.querySelector('[role="menu"]');
     expect(menu).not.toBeNull();
@@ -80,31 +72,23 @@ describe('Sidebar Component - User Button & Profile Popup', () => {
     expect(menu?.textContent).toContain('Sign out');
 
     // Click to close
-    act(() => {
-      triggerButton.click();
-    });
+    act(() => { triggerButton.click(); });
     expect(container.querySelector('[role="menu"]')).toBeNull();
   });
 
   it('invokes onOpenSettings when Settings is clicked in popup', () => {
     const onOpenSettings = vi.fn();
-    act(() => {
-      root.render(<Sidebar {...defaultProps} onOpenSettings={onOpenSettings} />);
-    });
+    act(() => { root.render(<Sidebar {...defaultProps} onOpenSettings={onOpenSettings} />); });
 
     const triggerButton = container.querySelector('button[aria-label="User profile and account options"]') as HTMLButtonElement;
-    act(() => {
-      triggerButton.click();
-    });
+    act(() => { triggerButton.click(); });
 
     const settingsBtn = Array.from(container.querySelectorAll('button[role="menuitem"]')).find(
       (b) => b.textContent?.includes('Settings')
     ) as HTMLButtonElement;
 
     expect(settingsBtn).toBeDefined();
-    act(() => {
-      settingsBtn.click();
-    });
+    act(() => { settingsBtn.click(); });
 
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
     expect(container.querySelector('[role="menu"]')).toBeNull();
@@ -112,23 +96,17 @@ describe('Sidebar Component - User Button & Profile Popup', () => {
 
   it('invokes onOpenAuth with changePassword when Change Password is clicked', () => {
     const onOpenAuth = vi.fn();
-    act(() => {
-      root.render(<Sidebar {...defaultProps} onOpenAuth={onOpenAuth} />);
-    });
+    act(() => { root.render(<Sidebar {...defaultProps} onOpenAuth={onOpenAuth} />); });
 
     const triggerButton = container.querySelector('button[aria-label="User profile and account options"]') as HTMLButtonElement;
-    act(() => {
-      triggerButton.click();
-    });
+    act(() => { triggerButton.click(); });
 
     const changePasswordBtn = Array.from(container.querySelectorAll('button[role="menuitem"]')).find(
       (b) => b.textContent?.includes('Change Password')
     ) as HTMLButtonElement;
 
     expect(changePasswordBtn).toBeDefined();
-    act(() => {
-      changePasswordBtn.click();
-    });
+    act(() => { changePasswordBtn.click(); });
 
     expect(onOpenAuth).toHaveBeenCalledWith('changePassword');
     expect(container.querySelector('[role="menu"]')).toBeNull();
@@ -136,42 +114,30 @@ describe('Sidebar Component - User Button & Profile Popup', () => {
 
   it('invokes onLogout when Sign out is clicked', () => {
     const onLogout = vi.fn();
-    act(() => {
-      root.render(<Sidebar {...defaultProps} onLogout={onLogout} />);
-    });
+    act(() => { root.render(<Sidebar {...defaultProps} onLogout={onLogout} />); });
 
     const triggerButton = container.querySelector('button[aria-label="User profile and account options"]') as HTMLButtonElement;
-    act(() => {
-      triggerButton.click();
-    });
+    act(() => { triggerButton.click(); });
 
     const signoutBtn = Array.from(container.querySelectorAll('button[role="menuitem"]')).find(
       (b) => b.textContent?.includes('Sign out')
     ) as HTMLButtonElement;
 
     expect(signoutBtn).toBeDefined();
-    act(() => {
-      signoutBtn.click();
-    });
+    act(() => { signoutBtn.click(); });
 
     expect(onLogout).toHaveBeenCalledTimes(1);
     expect(container.querySelector('[role="menu"]')).toBeNull();
   });
 
   it('closes popup on Escape key press', () => {
-    act(() => {
-      root.render(<Sidebar {...defaultProps} />);
-    });
+    act(() => { root.render(<Sidebar {...defaultProps} />); });
 
     const triggerButton = container.querySelector('button[aria-label="User profile and account options"]') as HTMLButtonElement;
-    act(() => {
-      triggerButton.click();
-    });
+    act(() => { triggerButton.click(); });
     expect(container.querySelector('[role="menu"]')).not.toBeNull();
 
-    act(() => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-    });
+    act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
 
     expect(container.querySelector('[role="menu"]')).toBeNull();
   });
@@ -195,9 +161,7 @@ describe('Sidebar Component - User Button & Profile Popup', () => {
     expect(guestTrigger).not.toBeNull();
     expect(guestTrigger.textContent).toContain('Guest User');
 
-    act(() => {
-      guestTrigger.click();
-    });
+    act(() => { guestTrigger.click(); });
 
     const menu = container.querySelector('[role="menu"]');
     expect(menu).not.toBeNull();

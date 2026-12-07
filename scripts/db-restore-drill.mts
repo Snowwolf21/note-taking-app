@@ -1,5 +1,5 @@
 import { backupDir, run } from './db-config.mts';
-import { restoreDrill } from '../src/server/maintenance/backup.ts';
+import { restoreDrill } from '../src/server/maintenance/restore-drill.ts';
 
 await run(async () => {
   const result = await restoreDrill(backupDir);

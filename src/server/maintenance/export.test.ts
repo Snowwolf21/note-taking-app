@@ -4,7 +4,8 @@ import path from 'node:path';
 import { createClient, type Client } from '@libsql/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createTestDatabase } from '@/test/database';
-import { createBackup, databaseFilePath, restoreDrill } from './backup';
+import { createBackup, databaseFilePath } from './backup';
+import { restoreDrill } from './restore-drill';
 import { exportDatabase } from './export';
 
 let removeDatabase: () => void;

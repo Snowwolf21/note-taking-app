@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { createClient } from 'redis';
 import { logger } from './logger';
+import { checkMemoryRateLimit, clearMemoryStore } from './rate-limit-memory';
 
 interface RateLimitOptions {
   limit: number;
@@ -49,51 +50,11 @@ redisClient?.on('error', (error) => {
   logger.error('Redis rate limiter error', error, { module: 'rate-limit' });
 });
 
-// In-memory sliding-window bucket store used when REDIS_URL is not configured
-interface MemoryRateLimitBucket {
-  timestamps: number[];
-  lastCleanup: number;
-}
-
-const memoryStore = new Map<string, MemoryRateLimitBucket>();
-
-/** Forgets every in-memory count, so each test starts with fresh limits. */
 let hasLoggedRedisNotice = false;
 /** Forgets every in-memory count and the one-time Redis notice. For tests. */
 export function clearMemoryRateLimits() {
-  memoryStore.clear();
+  clearMemoryStore();
   hasLoggedRedisNotice = false;
-}
-
-function checkMemoryRateLimit(key: string, limit: number, windowMs: number, peek = false): boolean {
-  const now = Date.now();
-  const bucket = memoryStore.get(key) ?? { timestamps: [], lastCleanup: now };
-
-  // Evict timestamps older than the sliding window
-  const validTimestamps = bucket.timestamps.filter((t) => now - t < windowMs);
-
-  if (validTimestamps.length >= limit) {
-    bucket.timestamps = validTimestamps;
-    memoryStore.set(key, bucket);
-    return false;
-  }
-  if (peek) return true;
-
-  validTimestamps.push(now);
-  bucket.timestamps = validTimestamps;
-  bucket.lastCleanup = now;
-  memoryStore.set(key, bucket);
-
-  // Periodic cleanup if store grows beyond 1,000 entries
-  if (memoryStore.size > 1000) {
-    for (const [entryKey, entryBucket] of memoryStore.entries()) {
-      if (now - entryBucket.lastCleanup > windowMs * 2) {
-        memoryStore.delete(entryKey);
-      }
-    }
-  }
-
-  return true;
 }
 
 async function getRedisClient() {

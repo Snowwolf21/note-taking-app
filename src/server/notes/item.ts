@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@/lib/db';
-import { getCurrentUser } from '@/lib/auth';
+import { getCurrentUser, type UserSession } from '@/lib/auth';
 import { getNoteOwner, ownedNoteWhere } from '@/lib/note-ownership';
 import { toNoteResponse } from '@/lib/note-response';
 import { logger } from '@/lib/logger';
@@ -9,7 +9,7 @@ import { createErrorResponse, unexpectedErrorResponse } from '@/lib/api-response
 import { readJsonObject } from '@/lib/api-request';
 import { limitNoteWrite } from './limits';
 
-// ─── Zod Schemas ─────────────────────────────────────────────────────────────
+/** One note: GET reads it, PUT edits it, PATCH archives or restores it, DELETE trashes or removes it. */
 
 const UpdateNoteSchema = z.object({
   title: z.string().max(200, 'Title must be 200 characters or fewer').optional(),
@@ -27,231 +27,131 @@ const PatchNoteSchema = z.union([
 const NOT_FOUND = 'Note not found';
 const IN_TRASH_ERROR = 'This note is in the trash. Restore it to make changes.';
 
+/** A reason a change was refused inside its transaction. */
+const refuse = (error: string, status: number) => ({ error, status }) as const;
 
-export async function GET(
-  req: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const requestId = req.headers.get('x-request-id') || undefined;
-
-  try {
-    const { id } = await params;
-    const log = logger.child({ module: 'api/notes/[id]', requestId, noteId: id });
-    const currentUser = await getCurrentUser();
-    const owner = await getNoteOwner(currentUser);
-
-    const note = await db.note.findFirst({ where: ownedNoteWhere(id, owner) });
-
-    // Someone else's note is reported exactly like a missing one, so ids reveal nothing.
-    if (!note) {
-      return createErrorResponse(NOT_FOUND, 404, requestId);
-    }
-
-    if (note.isDraft && !currentUser) {
-      return createErrorResponse('Sign in to access drafts', 401, requestId);
-    }
-
-    return NextResponse.json({
-      note: toNoteResponse(note),
-    }, {
-      headers: requestId ? { 'x-request-id': requestId } : undefined,
-    });
-  } catch (error) {
-    logger.error('Error fetching note', error, { requestId });
-    return unexpectedErrorResponse(error, 'Internal server error', requestId);
-  }
+interface NoteRequest {
+  req: Request;
+  id: string;
+  requestId?: string;
+  currentUser: UserSession | null;
+  owner: Awaited<ReturnType<typeof getNoteOwner>>;
+  log: ReturnType<typeof logger.child>;
 }
 
-export async function PUT(
-  req: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const requestId = req.headers.get('x-request-id') || undefined;
-
-  try {
-    const { id } = await params;
-    const log = logger.child({ module: 'api/notes/[id]', requestId, noteId: id });
-    const currentUser = await getCurrentUser();
-    const owner = await getNoteOwner(currentUser);
-    const limited = await limitNoteWrite(req, owner, 'change', requestId);
-    if (limited) return limited;
-    const read = await readJsonObject(req, requestId);
-    if (!read.ok) return read.response;
-    const parsed = UpdateNoteSchema.safeParse(read.body);
-    if (!parsed.success) {
-      return createErrorResponse(parsed.error.issues[0].message, 400, requestId);
+/**
+ * The steps every handler shares: find who owns the request, apply the write limit to changes, and turn an
+ * unexpected failure into a logged 500. Someone else's note is always reported exactly like a missing one.
+ */
+function noteHandler(failure: string, isChange: boolean, work: (request: NoteRequest) => Promise<Response>) {
+  return async (req: Request, { params }: { params: Promise<{ id: string }> }) => {
+    const requestId = req.headers.get('x-request-id') || undefined;
+    try {
+      const { id } = await params;
+      const log = logger.child({ module: 'api/notes/[id]', requestId, noteId: id });
+      const currentUser = await getCurrentUser();
+      const owner = await getNoteOwner(currentUser);
+      if (isChange) {
+        const limited = await limitNoteWrite(req, owner, 'change', requestId);
+        if (limited) return limited;
+      }
+      return await work({ req, id, requestId, currentUser, owner, log });
+    } catch (error) {
+      logger.error(failure, error, { requestId });
+      return unexpectedErrorResponse(error, 'Internal server error', requestId);
     }
-    const { title, content, tags, isArchived, isDraft } = parsed.data;
-
-    const txResult = await db.$transaction(async (tx) => {
-      const existing = await tx.note.findFirst({ where: ownedNoteWhere(id, owner) });
-      if (!existing) {
-        return { error: NOT_FOUND, status: 404 } as const;
-      }
-
-      if (existing.deletedAt) {
-        return { error: IN_TRASH_ERROR, status: 409 } as const;
-      }
-
-      if ((existing.isDraft || isDraft === true) && !currentUser) {
-        return { error: 'Sign in to save drafts', status: 401 } as const;
-      }
-
-      const nextTitle = title ?? existing.title;
-      const nextContent = content ?? existing.content;
-      const nextIsDraft = isDraft ?? existing.isDraft;
-      const note = await tx.note.update({
-        where: ownedNoteWhere(id, owner),
-        data: {
-          title: nextTitle.trim(),
-          content: nextContent.trim(),
-          ...(tags !== undefined ? { tags: JSON.stringify(tags) } : {}),
-          isArchived: nextIsDraft ? false : (isArchived ?? existing.isArchived),
-          isDraft: nextIsDraft,
-        },
-      });
-
-      return { note, status: 200 } as const;
-    });
-
-    if ('error' in txResult && txResult.error) {
-      return createErrorResponse(txResult.error, txResult.status, requestId);
-    }
-
-    log.info('Note updated', { isDraft: txResult.note.isDraft });
-
-    return NextResponse.json({
-      note: toNoteResponse(txResult.note, tags),
-    }, {
-      headers: requestId ? { 'x-request-id': requestId } : undefined,
-    });
-  } catch (error) {
-    logger.error('Error updating note', error, { requestId });
-    return unexpectedErrorResponse(error, 'Internal server error', requestId);
-  }
+  };
 }
 
-export async function PATCH(
-  req: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const requestId = req.headers.get('x-request-id') || undefined;
+const respond = (body: object, requestId?: string) =>
+  NextResponse.json(body, { headers: requestId ? { 'x-request-id': requestId } : undefined });
 
-  try {
-    const { id } = await params;
-    const log = logger.child({ module: 'api/notes/[id]', requestId, noteId: id });
-    const currentUser = await getCurrentUser();
-    const owner = await getNoteOwner(currentUser);
-    const limited = await limitNoteWrite(req, owner, 'change', requestId);
-    if (limited) return limited;
-    const read = await readJsonObject(req, requestId);
-    if (!read.ok) return read.response;
-
-    const parsed = PatchNoteSchema.safeParse(read.body);
-    if (!parsed.success) {
-      return createErrorResponse(parsed.error.issues[0].message, 400, requestId);
-    }
-    const change = parsed.data;
-
-    const txResult = await db.$transaction(async (tx) => {
-      const existing = await tx.note.findFirst({ where: ownedNoteWhere(id, owner) });
-      if (!existing) {
-        return { error: NOT_FOUND, status: 404 } as const;
-      }
-
-      if ('restore' in change) {
-        const note = await tx.note.update({
-          where: ownedNoteWhere(id, owner),
-          // Keep the last edit date, so the note returns to its old place in the list.
-          data: { deletedAt: null, updatedAt: existing.updatedAt },
-        });
-        return { note, status: 200 } as const;
-      }
-
-      if (existing.deletedAt) {
-        return { error: IN_TRASH_ERROR, status: 409 } as const;
-      }
-
-      if (existing.isDraft) {
-        return { error: 'Drafts cannot be archived', status: 400 } as const;
-      }
-
-      const note = await tx.note.update({
-        where: ownedNoteWhere(id, owner),
-        data: { isArchived: change.isArchived },
-      });
-
-      return { note, status: 200 } as const;
-    });
-
-    if ('error' in txResult && txResult.error) {
-      return createErrorResponse(txResult.error, txResult.status, requestId);
-    }
-
-    log.info('Note status changed', change);
-
-    return NextResponse.json({
-      note: toNoteResponse(txResult.note),
-    }, {
-      headers: requestId ? { 'x-request-id': requestId } : undefined,
-    });
-  } catch (error) {
-    logger.error('Error changing note status', error, { requestId });
-    return unexpectedErrorResponse(error, 'Internal server error', requestId);
-  }
+/** Reads and checks the JSON body; a bad one is answered with 400. */
+async function readBody<T>(req: Request, schema: z.ZodType<T>, requestId?: string): Promise<{ response: Response } | { data: T }> {
+  const read = await readJsonObject(req, requestId);
+  if (!read.ok) return { response: read.response };
+  const parsed = schema.safeParse(read.body);
+  if (!parsed.success) return { response: createErrorResponse(parsed.error.issues[0].message, 400, requestId) };
+  return { data: parsed.data };
 }
+
+export const GET = noteHandler('Error fetching note', false, async ({ id, requestId, currentUser, owner }) => {
+  const note = await db.note.findFirst({ where: ownedNoteWhere(id, owner) });
+  if (!note) return createErrorResponse(NOT_FOUND, 404, requestId);
+  if (note.isDraft && !currentUser) return createErrorResponse('Sign in to access drafts', 401, requestId);
+  return respond({ note: toNoteResponse(note) }, requestId);
+});
+
+export const PUT = noteHandler('Error updating note', true, async ({ req, id, requestId, currentUser, owner, log }) => {
+  const body = await readBody(req, UpdateNoteSchema, requestId);
+  if ('response' in body) return body.response;
+  const { title, content, tags, isArchived, isDraft } = body.data;
+
+  const result = await db.$transaction(async (tx) => {
+    const existing = await tx.note.findFirst({ where: ownedNoteWhere(id, owner) });
+    if (!existing) return refuse(NOT_FOUND, 404);
+    if (existing.deletedAt) return refuse(IN_TRASH_ERROR, 409);
+    if ((existing.isDraft || isDraft === true) && !currentUser) return refuse('Sign in to save drafts', 401);
+
+    const nextIsDraft = isDraft ?? existing.isDraft;
+    const note = await tx.note.update({
+      where: ownedNoteWhere(id, owner),
+      data: {
+        title: (title ?? existing.title).trim(),
+        content: (content ?? existing.content).trim(),
+        ...(tags !== undefined ? { tags: JSON.stringify(tags) } : {}),
+        isArchived: nextIsDraft ? false : (isArchived ?? existing.isArchived),
+        isDraft: nextIsDraft,
+      },
+    });
+    return { note };
+  });
+  if ('error' in result) return createErrorResponse(result.error, result.status, requestId);
+
+  log.info('Note updated', { isDraft: result.note.isDraft });
+  return respond({ note: toNoteResponse(result.note, tags) }, requestId);
+});
+
+export const PATCH = noteHandler('Error changing note status', true, async ({ req, id, requestId, owner, log }) => {
+  const body = await readBody(req, PatchNoteSchema, requestId);
+  if ('response' in body) return body.response;
+  const change = body.data;
+
+  const result = await db.$transaction(async (tx) => {
+    const existing = await tx.note.findFirst({ where: ownedNoteWhere(id, owner) });
+    if (!existing) return refuse(NOT_FOUND, 404);
+    if ('restore' in change) {
+      // Keep the last edit date, so the note returns to its old place in the list.
+      return { note: await tx.note.update({ where: ownedNoteWhere(id, owner), data: { deletedAt: null, updatedAt: existing.updatedAt } }) };
+    }
+    if (existing.deletedAt) return refuse(IN_TRASH_ERROR, 409);
+    if (existing.isDraft) return refuse('Drafts cannot be archived', 400);
+    return { note: await tx.note.update({ where: ownedNoteWhere(id, owner), data: { isArchived: change.isArchived } }) };
+  });
+  if ('error' in result) return createErrorResponse(result.error, result.status, requestId);
+
+  log.info('Note status changed', change);
+  return respond({ note: toNoteResponse(result.note) }, requestId);
+});
 
 /** Moves a note to the trash. `?permanent=true` removes a note that is already there for good. */
-export async function DELETE(
-  req: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const requestId = req.headers.get('x-request-id') || undefined;
+export const DELETE = noteHandler('Error deleting note', true, async ({ req, id, requestId, currentUser, owner, log }) => {
+  const permanent = new URL(req.url).searchParams.get('permanent') === 'true';
 
-  try {
-    const { id } = await params;
-    const log = logger.child({ module: 'api/notes/[id]', requestId, noteId: id });
-    const currentUser = await getCurrentUser();
-    const owner = await getNoteOwner(currentUser);
-    const limited = await limitNoteWrite(req, owner, 'change', requestId);
-    if (limited) return limited;
-    const permanent = new URL(req.url).searchParams.get('permanent') === 'true';
-
-    const txResult = await db.$transaction(async (tx) => {
-      const existing = await tx.note.findFirst({ where: ownedNoteWhere(id, owner) });
-      if (!existing) {
-        return { error: NOT_FOUND, status: 404 } as const;
-      }
-
-      if (existing.isDraft && !currentUser) {
-        return { error: 'Sign in to delete drafts', status: 401 } as const;
-      }
-
-      if (permanent) {
-        if (!existing.deletedAt) {
-          return { error: 'Move the note to the trash first', status: 409 } as const;
-        }
-        await tx.note.delete({ where: ownedNoteWhere(id, owner) });
-      } else if (!existing.deletedAt) {
-        await tx.note.update({
-          where: ownedNoteWhere(id, owner),
-          data: { deletedAt: new Date(), updatedAt: existing.updatedAt },
-        });
-      }
-      return { success: true, status: 200 } as const;
-    });
-
-    if ('error' in txResult && txResult.error) {
-      return createErrorResponse(txResult.error, txResult.status, requestId);
+  const result = await db.$transaction(async (tx) => {
+    const existing = await tx.note.findFirst({ where: ownedNoteWhere(id, owner) });
+    if (!existing) return refuse(NOT_FOUND, 404);
+    if (existing.isDraft && !currentUser) return refuse('Sign in to delete drafts', 401);
+    if (permanent) {
+      if (!existing.deletedAt) return refuse('Move the note to the trash first', 409);
+      await tx.note.delete({ where: ownedNoteWhere(id, owner) });
+    } else if (!existing.deletedAt) {
+      await tx.note.update({ where: ownedNoteWhere(id, owner), data: { deletedAt: new Date(), updatedAt: existing.updatedAt } });
     }
+    return { success: true };
+  });
+  if ('error' in result) return createErrorResponse(result.error, result.status, requestId);
 
-    log.info(permanent ? 'Note deleted forever' : 'Note moved to trash');
-
-    return NextResponse.json({ success: true }, {
-      headers: requestId ? { 'x-request-id': requestId } : undefined,
-    });
-  } catch (error) {
-    logger.error('Error deleting note', error, { requestId });
-    return unexpectedErrorResponse(error, 'Internal server error', requestId);
-  }
-}
+  log.info(permanent ? 'Note deleted forever' : 'Note moved to trash');
+  return respond({ success: true }, requestId);
+});

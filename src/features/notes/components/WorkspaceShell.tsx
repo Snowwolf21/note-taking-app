@@ -52,62 +52,22 @@ interface WorkspaceShellProps {
   onNoteCreated: (id: string) => void;
   onMoveToNotes: (id: string) => Promise<void>;
   onArchiveToggle: (id: string, currentArchived: boolean) => Promise<void>;
-  onPublishToSocial: (noteId: string, accountIds: string[]) => Promise<Array<{
-    accountId: string;
-    provider: string;
-    displayName: string;
-    status: string;
-    message: string;
-  }>>;
+  onPublishToSocial: (noteId: string, accountIds: string[]) =>
+    Promise<Array<{ accountId: string; provider: string; displayName: string; status: string; message: string }>>;
   onMoveToTrash: (id: string) => void;
   onRestoreNote: (id: string) => void;
   onDeleteForever: (id: string) => void;
   logoutError: string | null;
 }
 
+/** The three-column layout: sidebar, note list, and the open note (or why none is open). */
 export function WorkspaceShell({
-  noteEditorRef,
-  user,
-  notes,
-  counts,
-  uniqueTags,
-  notesLoading,
-  notesError,
-  retryFetch,
-  hasNextPage,
-  isFetchingNextPage,
-  onLoadMore,
-  activeView,
-  activeTag,
-  searchQuery,
-  selectedNoteId,
-  selectedNote,
-  isNewNoteMode,
-  mobileSidebarOpen,
-  setMobileSidebarOpen,
-  onSelectView,
-  onSelectTag,
-  onSearchChange,
-  onSelectNote,
-  onNewNote,
-  onCloseNote,
-  onOpenSettings,
-  onOpenAuth,
-  onLogout,
-  onExitGuest,
-  editorKey,
-  authReady,
-  selectedNoteError,
-  onRetrySelectedNote,
-  onSaveNote,
-  onNoteCreated,
-  onMoveToNotes,
-  onArchiveToggle,
-  onPublishToSocial,
-  onMoveToTrash,
-  onRestoreNote,
-  onDeleteForever,
-  logoutError,
+  noteEditorRef, user, notes, counts, uniqueTags, notesLoading, notesError, retryFetch, hasNextPage,
+  isFetchingNextPage, onLoadMore, activeView, activeTag, searchQuery, selectedNoteId, selectedNote, isNewNoteMode,
+  mobileSidebarOpen, setMobileSidebarOpen, onSelectView, onSelectTag, onSearchChange, onSelectNote, onNewNote,
+  onCloseNote, onOpenSettings, onOpenAuth, onLogout, onExitGuest, editorKey, authReady, selectedNoteError,
+  onRetrySelectedNote, onSaveNote, onNoteCreated, onMoveToNotes, onArchiveToggle, onPublishToSocial, onMoveToTrash,
+  onRestoreNote, onDeleteForever, logoutError,
 }: WorkspaceShellProps) {
   const isZenMode = useAppStore((state) => state.isZenMode);
 

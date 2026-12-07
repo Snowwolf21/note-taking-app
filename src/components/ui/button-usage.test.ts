@@ -7,7 +7,7 @@ const src = path.resolve(import.meta.dirname, '../..');
 /** The only hand-styled buttons. Anything that looks like an ordinary button must use <Button>. */
 const ALLOWED: Record<string, number> = {
   'components/ui/Button.tsx': 1,
-  'components/Sidebar.tsx': 1, // The profile card that opens the account menu.
+  'components/navigation/AccountMenu.tsx': 1, // The profile card that opens the account menu.
   'components/SettingsModal.tsx': 1, // Theme and font cards.
   'app/global-error.tsx': 1, // Replaces the whole page, so it cannot rely on the theme.
 };

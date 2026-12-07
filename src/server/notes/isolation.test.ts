@@ -134,7 +134,7 @@ describe('the source', () => {
     // Maintenance jobs that work across owners go in the list below, with the reason.
     const ACROSS_OWNERS = new Set([
       'src/server/maintenance/cleanup.ts', // deletes expired guest notes, whoever they belong to
-      'src/server/maintenance/backup.ts', // counts every note in a restored copy to prove the backup is whole
+      'src/server/maintenance/restore-drill.ts', // counts every note in a restored copy to prove the backup is whole
     ]);
     const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', 'src'], { encoding: 'utf8' })
       .split('\n').filter(f => /\.tsx?$/.test(f) && !/\.test\./.test(f) && !ACROSS_OWNERS.has(f));

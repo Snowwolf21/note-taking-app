@@ -2,16 +2,12 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { Hash, KeyRound, Lock, Mail, User as UserIcon } from 'lucide-react';
-import { GoogleLogo } from '@/components/GoogleLogo';
+import { SocialSignIn } from '@/components/auth/SocialSignIn';
 import { Button, Dialog, FormMessage, TextField, type FormStatus } from '@/components/ui';
 import { postAuth } from '@/lib/auth-client';
-import { newPasswordProblem, PASSWORD_MIN_LENGTH } from '@/lib/password-policy';
+import { PASSWORD_MIN_LENGTH } from '@/lib/password-policy';
+import { ACCOUNT_VIEWS, FIELDS, SUBMIT_LABELS, TITLES, validateField, type Field } from '@/components/auth/auth-form';
 import { useAppStore, type AuthModalView as AuthView, type AuthUser } from '@/store/useAppStore';
-
-type OAuthProvider = 'google' | 'linkedin';
-type Field = 'email' | 'password' | 'currentPassword' | 'newPassword' | 'code';
-/** Views for a signed-in user, which offer no sign-in options. */
-const ACCOUNT_VIEWS: AuthView[] = ['changePassword', 'verifyEmail'];
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -22,62 +18,14 @@ interface AuthModalProps {
   oauthError?: string | null;
 }
 
-const TITLES: Record<AuthView, string> = {
-  login: 'Sign in to Inkwell',
-  register: 'Create your account',
-  changePassword: 'Change password',
-  verifyEmail: 'Verify your email',
-};
-const SUBMIT_LABELS: Record<AuthView, string> = {
-  login: 'Sign in',
-  register: 'Create account',
-  changePassword: 'Update password',
-  verifyEmail: 'Verify email',
-};
-const FIELDS: Record<AuthView, Field[]> = {
-  login: ['email', 'password'],
-  register: ['email', 'password'],
-  changePassword: ['currentPassword', 'newPassword'],
-  verifyEmail: ['code'],
-};
-
-function validateField(field: Field, value: string, view: AuthView): string | undefined {
-  if (field === 'code') {
-    return /^\d{6}$/.test(value.trim()) ? undefined : 'Enter the 6-digit code from the email.';
-  }
-  if (field === 'email') {
-    const normalized = value.trim();
-    if (!normalized) return 'Email address is required.';
-    if (normalized.length > 254) return 'Email address must be 254 characters or fewer.';
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
-      return 'Enter a valid email address, such as name@example.com.';
-    }
-    return undefined;
-  }
-  const isNewPassword = field === 'newPassword' || (field === 'password' && view === 'register');
-  if (isNewPassword) return newPasswordProblem(value);
-  if (!value) return 'Password is required.';
-  if (value.length > 128) return 'Password must be 128 characters or fewer.';
-  return undefined;
-}
-
-export function AuthModal({
-  isOpen,
-  onClose,
-  initialView = 'login',
-  onAuthSuccess,
-  onOpenForgotPassword,
-  oauthError = null,
-}: AuthModalProps) {
+/** Sign in, create an account, change password or verify email: one dialog, switched by `view`. */
+export function AuthModal({ isOpen, onClose, initialView = 'login', onAuthSuccess, onOpenForgotPassword, oauthError = null }: AuthModalProps) {
   const [view, setView] = useState<AuthView>(initialView);
   const [name, setName] = useState('');
   const [values, setValues] = useState<Record<Field, string>>({ email: '', password: '', currentPassword: '', newPassword: '', code: '' });
   const [touched, setTouched] = useState<Partial<Record<Field, boolean>>>({});
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState<FormStatus | null>(null);
-  const [oauthProviders, setOauthProviders] = useState<OAuthProvider[]>([]);
-  const [oauthProvidersLoading, setOauthProvidersLoading] = useState(false);
-  const [oauthProvidersError, setOauthProvidersError] = useState(false);
   const [resending, setResending] = useState(false);
   const user = useAppStore((state) => state.user);
   const setUser = useAppStore((state) => state.setUser);
@@ -89,36 +37,6 @@ export function AuthModal({
     setStatus(oauthError ? { kind: 'error', text: oauthError } : null);
     setTouched({});
   }, [initialView, isOpen, oauthError]);
-
-  useEffect(() => {
-    if (!isOpen || ACCOUNT_VIEWS.includes(initialView)) return;
-    let isCurrent = true;
-    setOauthProvidersLoading(true);
-    setOauthProvidersError(false);
-    fetch('/api/auth/oauth/providers')
-      .then(async (response) => {
-        if (!response.ok) throw new Error(`Provider discovery failed with status ${response.status}.`);
-        const data = await response.json() as { providers?: unknown };
-        if (!Array.isArray(data.providers)) throw new Error('Provider discovery returned an invalid response.');
-        const available = data.providers.filter(
-          (provider): provider is OAuthProvider => provider === 'google' || provider === 'linkedin',
-        );
-        if (isCurrent) setOauthProviders(available);
-      })
-      .catch((error: unknown) => {
-        console.error('Could not load social sign-in providers:', error);
-        if (isCurrent) {
-          setOauthProviders([]);
-          setOauthProvidersError(true);
-        }
-      })
-      .finally(() => {
-        if (isCurrent) setOauthProvidersLoading(false);
-      });
-    return () => {
-      isCurrent = false;
-    };
-  }, [initialView, isOpen]);
 
   if (!isOpen) return null;
 
@@ -245,33 +163,7 @@ export function AuthModal({
 
       {!ACCOUNT_VIEWS.includes(view) && (
         <>
-          {oauthProviders.length > 0 && (
-            <div className="space-y-3">
-              <p className="text-center text-xs text-(--text-muted)">or continue with</p>
-              <div className="grid grid-cols-2 gap-3">
-                {oauthProviders.map((provider) => (
-                  <a
-                    key={provider}
-                    href={`/api/auth/oauth/${provider}`}
-                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-(--border-color) bg-(--bg-card) px-3 py-2 text-sm font-semibold text-(--text-main) transition-colors hover:bg-(--bg-surface-hover) focus-ring"
-                  >
-                    {provider === 'google' ? (
-                      <GoogleLogo />
-                    ) : (
-                      <span className="flex h-4 w-4 items-center justify-center rounded-sm bg-[#0a66c2] text-[10px] font-bold text-white" aria-hidden="true">in</span>
-                    )}
-                    <span>{provider === 'google' ? 'Google' : 'LinkedIn'}</span>
-                  </a>
-                ))}
-              </div>
-            </div>
-          )}
-          {oauthProvidersLoading && (
-            <p className="text-center text-xs text-(--text-muted)" role="status">Checking social sign-in options…</p>
-          )}
-          {oauthProvidersError && (
-            <p className="text-center text-xs text-(--danger-text)" role="status">Social sign-in options could not be loaded.</p>
-          )}
+          <SocialSignIn />
           <div className="flex flex-wrap items-center justify-center gap-x-2 text-sm text-(--text-muted)">
             {view === 'login' ? 'Don’t have an account?' : 'Already have an account?'}
             <Button variant="link" onClick={() => switchView(view === 'login' ? 'register' : 'login')}>

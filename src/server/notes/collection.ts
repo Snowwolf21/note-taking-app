@@ -1,18 +1,16 @@
 import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
 import { getNoteOwner, getNoteOwnerWhere } from '@/lib/note-ownership';
-import { INITIAL_DEMO_NOTES } from '@/lib/demo-notes';
-import { GUEST_NOTE_CAP, limitNoteWrite, maySeedGuest } from './limits';
-import { trashCutoff } from '@/lib/trash';
+import { GUEST_NOTE_CAP, limitNoteWrite } from './limits';
+import { purgeExpiredTrash, seedNewGuest } from './housekeeping';
 import { toNoteResponse, toNoteSummary } from '@/lib/note-response';
 import { logger } from '@/lib/logger';
 import { createErrorResponse, unexpectedErrorResponse } from '@/lib/api-response';
 import { readJsonObject } from '@/lib/api-request';
 
-// ─── Zod Schemas ─────────────────────────────────────────────────────────────
+/** All of an owner's notes: GET lists a view (with search, tag and paging), POST creates a note. */
 
 const CreateNoteSchema = z.object({
   title: z.string().max(200, 'Title must be 200 characters or fewer').optional().default(''),
@@ -46,49 +44,8 @@ export async function GET(req: Request) {
       return createErrorResponse('Sign in to view drafts', 401, requestId);
     }
 
-    // 1. One-time seeding for first-time guest sessions (never resurrect after user deletion)
-    const cookieStore = await cookies();
-    const guestSeededCookie = 'inkwell_guest_seeded';
-    if (!currentUser && !cookieStore.has(guestSeededCookie)) {
-      const existingCount = await db.note.count({ where: ownerWhere });
-      // A script that drops its cookies is a new guest each time: past a limit per address, no sample notes.
-      if (existingCount === 0 && await maySeedGuest(req)) {
-        await db.note.createMany({
-          data: INITIAL_DEMO_NOTES.map((demoNote) => ({
-            ...owner,
-            title: demoNote.title,
-            content: demoNote.content,
-            tags: JSON.stringify(demoNote.tags),
-            isArchived: demoNote.isArchived,
-          })),
-        });
-      }
-      cookieStore.set(guestSeededCookie, '1', {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'lax',
-        path: '/',
-        maxAge: 60 * 60 * 24 * 365,
-      });
-    }
-
-    // There is no scheduler, so a visit clears out the owner's expired trash. The same read gives the trash
-    // count, and the delete only runs when something has expired, so a list load is normally read-only.
-    const trashStats = await db.note.aggregate({
-      where: { ...ownerWhere, deletedAt: { not: null } },
-      _count: { _all: true },
-      _min: { deletedAt: true },
-    });
-    let trashCount = trashStats._count._all;
-    const cutoff = trashCutoff();
-    if (trashStats._min.deletedAt && trashStats._min.deletedAt < cutoff) {
-      try {
-        const purged = await db.note.deleteMany({ where: { ...ownerWhere, deletedAt: { lt: cutoff } } });
-        trashCount -= purged.count;
-      } catch (error) {
-        log.error('Could not remove expired trash', error);
-      }
-    }
+    if (!currentUser) await seedNewGuest(req, owner, ownerWhere);
+    const trashCount = await purgeExpiredTrash(ownerWhere, log);
 
     // 2. Build database-level where clause for status, tags, and search query
     const whereClause: Record<string, unknown> = {

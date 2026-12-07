@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { createNonce, errorReportOrigin, pageContentSecurityPolicy } from '@/lib/security-headers';
+import { isSameOriginRequest, verifyHmacSignature } from '@/lib/request-checks';
 
 // API endpoints, for correlation and security, and every page, for its Content-Security-Policy nonce.
 // Built files (_next/static, images) carry no scripts of their own and are left alone.
@@ -28,77 +29,6 @@ function pageWithNonce(request: NextRequest) {
   const response = NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set('content-security-policy', policy);
   return response;
-}
-
-// Custom helper to compute HMAC SHA-256 signature in the Edge runtime
-async function verifyHmacSignature(body: string, signature: string, secret: string): Promise<boolean> {
-  if (!signature || !secret) return false;
-  try {
-    const encoder = new TextEncoder();
-    const keyData = encoder.encode(secret);
-    const bodyData = encoder.encode(body);
-
-    const cryptoKey = await crypto.subtle.importKey(
-      'raw',
-      keyData,
-      { name: 'HMAC', hash: 'SHA-256' },
-      false,
-      ['verify']
-    );
-
-    // Convert hex signature back to ArrayBuffer
-    const sigBytes = new Uint8Array(
-      signature.match(/.{1,2}/g)?.map((byte) => parseInt(byte, 16)) || []
-    );
-
-    return await crypto.subtle.verify(
-      'HMAC',
-      cryptoKey,
-      sigBytes,
-      bodyData
-    );
-  } catch (error) {
-    console.error('HMAC verification error in middleware:', error);
-    return false;
-  }
-}
-
-function isSameOriginRequest(request: NextRequest): boolean {
-  const expectedOrigin = request.nextUrl.origin;
-
-  // 1. Check Origin header (standard for all mutating fetch/XHR requests)
-  const originHeader = request.headers.get('origin');
-  if (originHeader) {
-    try {
-      const origin = new URL(originHeader);
-      return (
-        origin.origin === expectedOrigin &&
-        origin.username === '' &&
-        origin.password === ''
-      );
-    } catch {
-      return false;
-    }
-  }
-
-  // 2. Fallback to Referer header
-  const refererHeader = request.headers.get('referer');
-  if (refererHeader) {
-    try {
-      const referer = new URL(refererHeader);
-      return referer.origin === expectedOrigin;
-    } catch {
-      return false;
-    }
-  }
-
-  // 3. Sec-Fetch-Site header must be explicitly 'same-origin'
-  const secFetchSite = request.headers.get('sec-fetch-site');
-  if (secFetchSite === 'same-origin') {
-    return true;
-  }
-
-  return false;
 }
 
 export async function middleware(request: NextRequest) {
