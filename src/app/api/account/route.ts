@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@/lib/db';
+import { DEFAULT_COLOR_THEME } from '@/lib/themes';
 import { createAuthSession, hashPassword, setAuthCookies } from '@/lib/auth';
 import { EMAIL_LIMITS } from '@/lib/email-budget';
 import { apiRoute } from '@/lib/api-handler';
@@ -27,7 +28,7 @@ export const POST = apiRoute({ name: 'register', readBody: true, rateLimitPerMin
   }
 
   const user = await db.user.create({
-    data: { email, passwordHash: await hashPassword(password), name: name?.trim() || null },
+    data: { email, passwordHash: await hashPassword(password), name: name?.trim() || null, colorTheme: DEFAULT_COLOR_THEME },
   });
   if ((await claimGuestNotes(user.id)) === 0) await seedDemoNotes(user.id);
 

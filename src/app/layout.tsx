@@ -5,6 +5,7 @@ import Script from 'next/script';
 import { Providers } from './providers';
 import { ToastContainer } from '@/components/ui/ToastContainer';
 
+import { DEFAULT_COLOR_THEME } from '@/lib/themes';
 import './globals.css';
 
 const inter = Inter({
@@ -45,7 +46,7 @@ export default async function RootLayout({
   // that change with every build, and a policy that let them run would let injected scripts run too.
   const nonce = (await headers()).get('x-nonce') ?? undefined;
   return (
-    <html lang="en" className={`${inter.variable} ${lora.variable} ${firaCode.variable}`} suppressHydrationWarning>
+    <html lang="en" data-theme={DEFAULT_COLOR_THEME} className={`${inter.variable} ${lora.variable} ${firaCode.variable}`} suppressHydrationWarning>
       <head>
         <Script id="theme-preference" strategy="beforeInteractive" nonce={nonce}>
           {`(() => {

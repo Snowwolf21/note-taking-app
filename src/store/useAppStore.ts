@@ -1,6 +1,7 @@
 'use client';
 
 import { create } from 'zustand';
+import { DEFAULT_COLOR_THEME } from '@/lib/themes';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -63,7 +64,7 @@ export const useAppStore = create<AppState>((set) => ({
   mobileSidebarOpen: false,
 
   // ── Theme defaults (overridden from localStorage on mount in page.tsx) ────
-  colorTheme: 'dark',
+  colorTheme: DEFAULT_COLOR_THEME,
   fontTheme: 'sans',
 
   // ── Auth ──────────────────────────────────────────────────────────────────

@@ -4,6 +4,7 @@ import { hashPassword } from '@/lib/auth';
 import { sendPasswordChangedEmail } from '@/lib/email';
 import type { AuthOAuthProvider } from './auth-oauth-config';
 import { logger } from './logger';
+import { DEFAULT_COLOR_THEME } from './themes';
 
 interface ProviderIdentity {
   provider: AuthOAuthProvider;
@@ -40,7 +41,7 @@ export async function signInWithProviderIdentity(identity: ProviderIdentity) {
   const user = await db.$transaction(async (tx) => {
     let account = existingUser;
     if (!account) {
-      account = await tx.user.create({ data: { email, name, passwordHash: await randomPasswordHash(), emailVerifiedAt: now } });
+      account = await tx.user.create({ data: { email, name, passwordHash: await randomPasswordHash(), emailVerifiedAt: now, colorTheme: DEFAULT_COLOR_THEME } });
     } else if (replacementHash) {
       const userId = account.id;
       await tx.authSession.deleteMany({ where: { userId } });

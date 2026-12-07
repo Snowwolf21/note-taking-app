@@ -90,7 +90,7 @@ describe('the account and session routes', () => {
   it('save settings and change the password', async () => {
     await account.POST(send('POST', { email: 'me@example.com', password: 'secret123' }));
     const saved = await settings.PATCH(send('PATCH', { fontTheme: 'serif' }));
-    expect(await saved.json()).toEqual({ success: true, colorTheme: 'dark', fontTheme: 'serif' });
+    expect(await saved.json()).toEqual({ success: true, colorTheme: 'sepia', fontTheme: 'serif' });
 
     expect((await password.PUT(send('PUT', { currentPassword: 'nope', newPassword: 'newsecret' }))).status).toBe(400);
     expect((await password.PUT(send('PUT', { currentPassword: 'secret123', newPassword: 'newsecret' }))).status).toBe(200);

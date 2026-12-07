@@ -38,14 +38,14 @@ test.describe('security headers', () => {
     const violations: string[] = [];
     await page.exposeFunction('reportViolation', (v: string) => violations.push(v));
     await page.addInitScript(() => {
-      localStorage.setItem('inkwell_color_theme', 'sepia');
+      localStorage.setItem('inkwell_color_theme', 'slate');
       document.addEventListener('securitypolicyviolation', e =>
         (window as unknown as { reportViolation: (v: string) => void }).reportViolation(`${e.violatedDirective} ${e.blockedURI}`));
     });
     api.notes = [];
     await page.goto('/notes');
     await expect(page.getByRole('button', { name: /new note/i }).first()).toBeVisible();
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'sepia');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'slate');
     expect(violations).toEqual([]);
   });
 
