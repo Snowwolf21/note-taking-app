@@ -38,7 +38,7 @@ export const MarkdownPreview = memo(function MarkdownPreview({
 
   return (
     <div
-      className={`w-full min-h-90 text-[1.0625rem] leading-[1.7] text-(--text-main) space-y-4 overflow-x-auto ${className}`}
+      className={`w-full min-h-90 text-[0.875rem] leading-[1.7] text-(--text-main) space-y-4 overflow-x-auto ${className}`}
       style={{ fontFamily: 'var(--font-family-active)' }}
     >
       <ReactMarkdown
