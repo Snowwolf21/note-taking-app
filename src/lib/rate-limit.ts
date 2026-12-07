@@ -46,15 +46,26 @@ const redisClient = redisUrl
 
 let redisConnection: Promise<void> | undefined;
 
+// The client retries on its own during an outage and reports every attempt; one log line per outage is enough.
+let outageLogged = false;
 redisClient?.on('error', (error) => {
+  if (outageLogged) return;
+  outageLogged = true;
   logger.error('Redis rate limiter error', error, { module: 'rate-limit' });
 });
+redisClient?.on('ready', () => { outageLogged = false; });
+
+/** How long a request waits for Redis, and how long a store that did not answer is then left alone. */
+const REDIS_TIMEOUT_MS = 1_000;
+const REDIS_RETRY_AFTER_MS = 30_000;
+let skipRedisUntil = 0;
 
 let hasLoggedRedisNotice = false;
 /** Forgets every in-memory count and the one-time Redis notice. For tests. */
 export function clearMemoryRateLimits() {
   clearMemoryStore();
   hasLoggedRedisNotice = false;
+  skipRedisUntil = 0;
 }
 
 async function getRedisClient() {
@@ -119,35 +130,42 @@ export async function checkRateLimit(key: string, opts: RateLimitOptions): Promi
     throw new RangeError('Rate limit window must be a positive safe integer.');
   }
 
-  const client = await getRedisClient();
+  const shared = await checkInRedis(key, opts);
+  if (shared !== null) return shared;
 
-  // If Redis is not available, use the robust in-memory sliding-window limiter
-  if (!client) {
-    if (!hasLoggedRedisNotice) {
-      hasLoggedRedisNotice = true;
-      if (process.env.NODE_ENV === 'production') {
-        // Each server instance would count on its own, so every limit is multiplied by the number running.
-        logger.error('Rate limits are not shared between instances: Redis is not configured or cannot be reached', undefined, { module: 'rate-limit', redisConfigured: Boolean(redisUrl) });
-      } else {
-        logger.info('REDIS_URL not set; using in-memory sliding-window limiter', { module: 'rate-limit' });
-      }
+  if (!hasLoggedRedisNotice) {
+    hasLoggedRedisNotice = true;
+    if (process.env.NODE_ENV === 'production') {
+      // Each server instance would count on its own, so every limit is multiplied by the number running.
+      logger.error('Rate limits are not shared between instances: Redis is not configured or cannot be reached', undefined, { module: 'rate-limit', redisConfigured: Boolean(redisUrl) });
+    } else {
+      logger.info('REDIS_URL not set; using in-memory sliding-window limiter', { module: 'rate-limit' });
     }
-    return checkMemoryRateLimit(key, opts.limit, opts.windowMs, opts.peek);
   }
+  return checkMemoryRateLimit(key, opts.limit, opts.windowMs, opts.peek);
+}
 
+/**
+ * The shared count, or null to count in memory. A stalled connection must not hold up a save: Redis gets
+ * REDIS_TIMEOUT_MS, and a store that misses it is skipped for REDIS_RETRY_AFTER_MS.
+ */
+async function checkInRedis(key: string, opts: RateLimitOptions): Promise<boolean | null> {
+  if (!redisClient || Date.now() < skipRedisUntil) return null;
   const redisKey = `rate-limit:${createHash('sha256').update(key).digest('hex')}`;
-  const allowed = await client.eval(checkRateLimitScript, {
-    keys: [redisKey],
-    arguments: [
-      String(Date.now()),
-      String(opts.windowMs),
-      randomUUID(),
-      String(opts.limit),
-      opts.peek ? '1' : '0',
-    ],
-  });
-
-  return allowed === 1;
+  const args = [String(Date.now()), String(opts.windowMs), randomUUID(), String(opts.limit), opts.peek ? '1' : '0'];
+  try {
+    return await withinTime((async () => {
+      const client = await getRedisClient();
+      return client ? (await client.eval(checkRateLimitScript, { keys: [redisKey], arguments: args })) === 1 : null;
+    })(), REDIS_TIMEOUT_MS);
+  } catch (error) {
+    skipRedisUntil = Date.now() + REDIS_RETRY_AFTER_MS;
+    logger.warn('Redis rate limiter did not answer; counting in memory for now', {
+      module: 'rate-limit',
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  }
 }
 
 

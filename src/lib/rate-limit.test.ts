@@ -125,3 +125,33 @@ describe('the rate-limit store health check, with Redis configured but unreachab
     expect(Date.now() - started).toBeLessThan(2_500);
   });
 });
+
+describe('the rate limiter, with Redis accepting connections but never answering', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it('counts in memory after a short wait, then skips Redis instead of waiting on every request', async () => {
+    const { createServer } = await import('node:net');
+    const sockets = new Set<import('node:net').Socket>();
+    const server = createServer((socket) => { sockets.add(socket); });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as { port: number };
+    vi.resetModules();
+    vi.stubEnv('REDIS_URL', `redis://127.0.0.1:${port}`);
+    const { checkRateLimit } = await import('./rate-limit');
+    try {
+      let started = Date.now();
+      expect(await checkRateLimit('stalled-redis', { limit: 5, windowMs: 60_000 })).toBe(true);
+      expect(Date.now() - started).toBeLessThan(2_000);
+
+      started = Date.now();
+      expect(await checkRateLimit('stalled-redis', { limit: 5, windowMs: 60_000 })).toBe(true);
+      expect(Date.now() - started).toBeLessThan(100);
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+});
