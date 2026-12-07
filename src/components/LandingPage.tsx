@@ -33,7 +33,7 @@ const steps = [
 export function LandingPage({ onSignIn, onRegister }: LandingPageProps) {
   return (
     <main
-      className="relative isolate min-h-dvh overflow-hidden bg-(--bg-main) text-(--text-main)"
+      className="relative isolate min-h-dvh overflow-clip bg-(--bg-main) text-(--text-main)"
       style={{ fontFamily: 'var(--font-family-active)' }}
     >
       <div
@@ -42,7 +42,7 @@ export function LandingPage({ onSignIn, onRegister }: LandingPageProps) {
         aria-hidden="true"
       />
       <div
-        className="pointer-events-none absolute -right-40 top-64 -z-10 h-96 w-96 rounded-full blur-3xl"
+        className="landing-drift pointer-events-none absolute -right-40 top-64 -z-10 h-96 w-96 rounded-full blur-3xl"
         style={{ backgroundColor: 'color-mix(in srgb, var(--primary) 10%, transparent)' }}
         aria-hidden="true"
       />
@@ -68,7 +68,7 @@ export function LandingPage({ onSignIn, onRegister }: LandingPageProps) {
       </header>
 
       <section className="mx-auto grid w-full max-w-7xl items-center gap-14 px-5 pb-20 pt-12 sm:px-8 sm:pt-16 lg:grid-cols-[1.02fr_0.98fr] lg:gap-12 lg:px-12 lg:pb-20 lg:pt-20">
-        <div className="motion-fade-up mx-auto flex max-w-2xl flex-col items-start justify-center md:items-center md:text-center lg:mx-0 lg:items-start lg:text-left">
+        <div className="landing-stagger mx-auto flex max-w-2xl flex-col items-start justify-center md:items-center md:text-center lg:mx-0 lg:items-start lg:text-left">
           <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-(--primary)/20 bg-(--primary)/8 px-3 py-1.5 text-xs font-semibold text-(--primary)">
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
             Posts to LinkedIn, X, Threads &amp; Facebook
@@ -102,12 +102,12 @@ export function LandingPage({ onSignIn, onRegister }: LandingPageProps) {
 
       <section id="features" className="border-y border-(--border-color) bg-(--bg-surface)">
         <div className="mx-auto w-full max-w-7xl px-5 py-16 sm:px-8 lg:px-12 lg:py-20">
-          <div className="max-w-2xl">
+          <div className="landing-reveal max-w-2xl">
             <p className="text-xs font-bold uppercase tracking-[0.2em] text-(--primary)">How it works</p>
             <h2 className="mt-3 text-3xl font-semibold tracking-tight text-(--text-main) sm:text-4xl">From rough note to published post.</h2>
             <p className="mt-4 text-sm leading-6 text-(--text-muted) sm:text-base">No copying between a notes app and four different websites.</p>
           </div>
-          <ol className="motion-stagger mt-10 grid gap-4 md:grid-cols-3">
+          <ol className="landing-reveal-stagger mt-10 grid gap-4 md:grid-cols-3">
             {steps.map(({ icon: Icon, title, description }, index) => (
               <li key={title} className="rounded-2xl border border-(--border-color) bg-(--bg-card) p-6">
                 <div className="flex items-center gap-3">
@@ -126,7 +126,7 @@ export function LandingPage({ onSignIn, onRegister }: LandingPageProps) {
 
       <LandingFaq />
 
-      <section className="mx-auto flex w-full max-w-7xl flex-col items-start justify-between gap-6 px-5 py-14 sm:px-8 md:flex-row md:items-center lg:px-12 lg:py-16">
+      <section className="landing-reveal mx-auto flex w-full max-w-7xl flex-col items-start justify-between gap-6 px-5 py-14 sm:px-8 md:flex-row md:items-center lg:px-12 lg:py-16">
         <div>
           <h2 className="text-2xl font-semibold tracking-tight text-(--text-main) sm:text-3xl">Your next post is probably already in your notes.</h2>
           <p className="mt-2 text-sm text-(--text-muted)">Start with a blank page. Publish when it’s ready.</p>

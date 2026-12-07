@@ -3,6 +3,7 @@
 @import "./styles/controls.css";
 @import "./styles/motion.css";
 @import "./styles/editor.css";
+@import "./styles/landing.css";
 
 @layer base {
   :root {

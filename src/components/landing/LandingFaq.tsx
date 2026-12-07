@@ -20,7 +20,7 @@ const QUESTIONS = [
 export function LandingFaq() {
   return (
     <section aria-labelledby="faq-title" className="mx-auto w-full max-w-7xl px-5 pt-16 sm:px-8 lg:px-12 lg:pt-20">
-      <div className="max-w-3xl">
+      <div className="landing-reveal max-w-3xl">
         <h2 id="faq-title" className="text-2xl font-semibold tracking-tight text-(--text-main) sm:text-3xl">Questions</h2>
         <div className="mt-6 divide-y divide-(--border-color) border-y border-(--border-color)">
           {QUESTIONS.map(({ question, answer }) => (

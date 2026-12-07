@@ -49,7 +49,10 @@ export function HeroMockup() {
             <p className="mt-4 text-xl font-semibold tracking-tight text-(--text-main) sm:text-2xl">A garden of ideas</p>
             <div className="mt-4 space-y-3 text-sm leading-6 text-(--text-main)">
               <p>Not every thought needs to be finished today.</p>
-              <p className="border-l-2 border-(--primary)/60 pl-3 text-(--text-muted)">Catch it now. Come back when you’re ready.</p>
+              <p className="border-l-2 border-(--primary)/60 pl-3 text-(--text-muted)">
+                Catch it now. Come back when you’re ready.
+                <span className="landing-caret ml-0.5 inline-block h-4 w-px translate-y-0.5 bg-(--primary)" />
+              </p>
             </div>
             <p className="mt-4 inline-flex items-center gap-1.5 text-xs text-(--text-muted)">
               <span className="h-1.5 w-1.5 rounded-full bg-(--primary)" />
@@ -60,12 +63,13 @@ export function HeroMockup() {
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-(--border-color) bg-(--bg-card) px-5 py-4">
           <div className="flex flex-wrap gap-2">
-            {DESTINATIONS.map(({ name, selected }) => (
+            {DESTINATIONS.map(({ name, selected }, index) => (
               <span
                 key={name}
+                style={selected ? { animationDelay: `${700 + index * 220}ms` } : undefined}
                 className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium ${
                   selected
-                    ? 'border-(--primary)/40 bg-(--primary)/10 text-(--primary)'
+                    ? 'landing-pop border-(--primary)/40 bg-(--primary)/10 text-(--primary)'
                     : 'border-(--border-color) text-(--text-muted)'
                 }`}
               >
@@ -74,7 +78,7 @@ export function HeroMockup() {
               </span>
             ))}
           </div>
-          <span className="inline-flex items-center gap-1.5 rounded-lg bg-(--primary) px-3 py-1.5 text-xs font-semibold text-(--primary-contrast)">
+          <span style={{ animationDelay: '1.5s' }} className="landing-glow inline-flex items-center gap-1.5 rounded-lg bg-(--primary) px-3 py-1.5 text-xs font-semibold text-(--primary-contrast)">
             <Send className="h-3.5 w-3.5" />
             Publish to 3
           </span>
