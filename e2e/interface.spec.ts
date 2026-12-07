@@ -93,7 +93,7 @@ test.describe('Navigation uses real links', () => {
   test('the landing page links to the workspace', async ({ page, api }) => {
     api.signedIn = false;
     await page.goto('/');
-    await expect(page.getByRole('link', { name: 'Try it without an account' })).toHaveAttribute('href', '/notes');
+    await expect(page.getByRole('link', { name: 'Try without an account' }).first()).toHaveAttribute('href', '/notes');
   });
 });
 

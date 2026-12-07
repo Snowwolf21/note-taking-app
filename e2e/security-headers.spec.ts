@@ -64,7 +64,7 @@ test.describe('security headers', () => {
     page.on('console', message => { if (/Content Security Policy/i.test(message.text())) blocked.push(message.text()); });
     await page.goto('/');
     // React is running: the button opens its dialog.
-    await page.getByRole('button', { name: 'Get started', exact: true }).click();
+    await page.getByRole('button', { name: 'Start writing free' }).first().click();
     await expect(page.getByRole('dialog')).toBeVisible();
     const ran = await page.evaluate(() => {
       const w = window as unknown as { injectedScript?: boolean; injectedHandler?: boolean };

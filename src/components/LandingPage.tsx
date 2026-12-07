@@ -4,18 +4,15 @@ import Link from 'next/link';
 import { ArrowRight, Check, Layers3, PenLine, Share2, ShieldCheck, Sparkles } from 'lucide-react';
 import { Button, buttonClassName } from '@/components/ui/Button';
 import { HeroMockup } from '@/components/landing/HeroMockup';
+import { LandingFaq } from '@/components/landing/LandingFaq';
 
 interface LandingPageProps {
   onSignIn: () => void;
   onRegister: () => void;
 }
 
-const features = [
-  {
-    icon: Share2,
-    title: 'Publish from the note itself',
-    description: 'Connect LinkedIn, X, Threads and Facebook Pages, then send one note to the ones you choose.',
-  },
+// In the order a note goes through them.
+const steps = [
   {
     icon: PenLine,
     title: 'Write without managing files',
@@ -23,8 +20,13 @@ const features = [
   },
   {
     icon: Layers3,
-    title: 'Keep the ideas you’re not ready to post',
-    description: 'Private until you publish. Tag, search and archive everything else.',
+    title: 'Keep it private until it’s ready',
+    description: 'Nothing leaves your notebook on its own. Tag, search and archive the ideas you’re not ready to post.',
+  },
+  {
+    icon: Share2,
+    title: 'Publish from the note itself',
+    description: 'Connect LinkedIn, X, Threads and Facebook Pages, then send one note to the ones you choose.',
   },
 ];
 
@@ -61,15 +63,15 @@ export function LandingPage({ onSignIn, onRegister }: LandingPageProps) {
             Features
           </a>
           <Button variant="ghost" onClick={onSignIn}>Sign in</Button>
-          <Button onClick={onRegister} className="hidden min-[360px]:inline-flex">Get started</Button>
+          <Button onClick={onRegister} className="hidden min-[390px]:inline-flex">Start writing free</Button>
         </nav>
       </header>
 
-      <section className="mx-auto grid w-full max-w-7xl items-center gap-14 px-5 pb-20 pt-12 sm:px-8 sm:pt-16 lg:grid-cols-[1.02fr_0.98fr] lg:gap-12 lg:px-12 lg:pb-28 lg:pt-20">
+      <section className="mx-auto grid w-full max-w-7xl items-center gap-14 px-5 pb-20 pt-12 sm:px-8 sm:pt-16 lg:grid-cols-[1.02fr_0.98fr] lg:gap-12 lg:px-12 lg:pb-20 lg:pt-20">
         <div className="motion-fade-up mx-auto flex max-w-2xl flex-col items-start justify-center md:items-center md:text-center lg:mx-0 lg:items-start lg:text-left">
           <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-(--primary)/20 bg-(--primary)/8 px-3 py-1.5 text-xs font-semibold text-(--primary)">
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            Notes that are ready to post
+            Posts to LinkedIn, X, Threads &amp; Facebook
           </div>
           <h1 className="text-[2.5rem] font-semibold leading-[1.08] tracking-tight sm:text-5xl lg:text-[3.5rem]">
             Write it once.<br />
@@ -80,8 +82,8 @@ export function LandingPage({ onSignIn, onRegister }: LandingPageProps) {
           </p>
 
           <div className="mt-8 flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center">
-            <Button size="lg" onClick={onRegister} rightIcon={<ArrowRight className="h-4 w-4" aria-hidden="true" />}>Create account</Button>
-            <Link href="/notes" className={buttonClassName({ variant: 'secondary', size: 'lg' })}>Try it without an account</Link>
+            <Button size="lg" onClick={onRegister} rightIcon={<ArrowRight className="h-4 w-4" aria-hidden="true" />}>Start writing free</Button>
+            <Link href="/notes" className={buttonClassName({ variant: 'secondary', size: 'lg' })}>Try without an account</Link>
           </div>
 
           <div className="mt-7 flex flex-wrap gap-x-5 gap-y-2 text-xs font-medium text-(--text-muted) md:justify-center lg:justify-start">
@@ -105,26 +107,31 @@ export function LandingPage({ onSignIn, onRegister }: LandingPageProps) {
             <h2 className="mt-3 text-3xl font-semibold tracking-tight text-(--text-main) sm:text-4xl">From rough note to published post.</h2>
             <p className="mt-4 text-sm leading-6 text-(--text-muted) sm:text-base">No copying between a notes app and four different websites.</p>
           </div>
-          <div className="motion-stagger mt-10 grid gap-4 md:grid-cols-3">
-            {features.map(({ icon: Icon, title, description }) => (
-              <article key={title} className="rounded-2xl border border-(--border-color) bg-(--bg-card) p-6 transition hover:bg-(--bg-surface-hover)">
-                <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-(--primary)/15 bg-(--primary)/8 text-(--primary)">
-                  <Icon className="h-5 w-5" aria-hidden="true" />
-                </span>
+          <ol className="motion-stagger mt-10 grid gap-4 md:grid-cols-3">
+            {steps.map(({ icon: Icon, title, description }, index) => (
+              <li key={title} className="rounded-2xl border border-(--border-color) bg-(--bg-card) p-6">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-(--primary)/15 bg-(--primary)/8 text-(--primary)">
+                    <Icon className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <span className="text-xs font-bold uppercase tracking-[0.2em] text-(--primary)">Step {index + 1}</span>
+                </div>
                 <h3 className="mt-5 text-base font-semibold text-(--text-main)">{title}</h3>
                 <p className="mt-2 text-sm leading-6 text-(--text-muted)">{description}</p>
-              </article>
+              </li>
             ))}
-          </div>
+          </ol>
         </div>
       </section>
+
+      <LandingFaq />
 
       <section className="mx-auto flex w-full max-w-7xl flex-col items-start justify-between gap-6 px-5 py-14 sm:px-8 md:flex-row md:items-center lg:px-12 lg:py-16">
         <div>
           <h2 className="text-2xl font-semibold tracking-tight text-(--text-main) sm:text-3xl">Your next post is probably already in your notes.</h2>
           <p className="mt-2 text-sm text-(--text-muted)">Start with a blank page. Publish when it’s ready.</p>
         </div>
-        <Button size="lg" onClick={onRegister} rightIcon={<ArrowRight className="h-4 w-4" aria-hidden="true" />}>Get started with Inkwell</Button>
+        <Button size="lg" onClick={onRegister} className="w-full shrink-0 whitespace-nowrap md:w-auto" rightIcon={<ArrowRight className="h-4 w-4" aria-hidden="true" />}>Start writing free</Button>
       </section>
 
       <footer className="border-t border-(--border-color)">
@@ -133,7 +140,7 @@ export function LandingPage({ onSignIn, onRegister }: LandingPageProps) {
           <nav className="flex flex-wrap items-center gap-x-5 gap-y-2" aria-label="Footer">
             <Link href="/privacy" className="inline-flex min-h-11 min-w-11 items-center justify-center hover:text-(--text-main)">Privacy</Link>
             <Link href="/terms" className="inline-flex min-h-11 min-w-11 items-center justify-center hover:text-(--text-main)">Terms</Link>
-            <Link href="/notes" className={buttonClassName({ variant: 'link', className: 'w-fit' })}>Explore the workspace</Link>
+            <Link href="/notes" className={buttonClassName({ variant: 'link', className: 'w-fit' })}>Try without an account</Link>
           </nav>
         </div>
       </footer>

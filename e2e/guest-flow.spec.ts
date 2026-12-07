@@ -6,7 +6,7 @@ test.describe('Guest User Journey', () => {
   test('navigates from landing page into guest workspace', async ({ page }) => {
     await page.goto('/');
     await expect(page.locator('h1')).toContainText('Publish it everywhere');
-    await page.getByRole('link', { name: 'Try it without an account' }).click();
+    await page.getByRole('link', { name: 'Try without an account' }).first().click();
     await expect(page).toHaveURL(/\/notes/);
     await expect(page.getByRole('link', { name: /all notes/i })).toBeVisible();
   });
